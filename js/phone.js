@@ -1,5 +1,8 @@
 // 폰 컨트롤러: 기울기(쿼터니언)와 회전 속도를 화면 기기로 보냄
 import { PhoneNet } from './net.js';
+import { autoFullscreen } from './device.js';
+
+autoFullscreen('portrait-primary');
 
 const $ = (id) => document.getElementById(id);
 const [hostId, slotStr] = decodeURIComponent(location.hash.slice(1)).split('.');

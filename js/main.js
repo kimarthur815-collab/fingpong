@@ -7,10 +7,13 @@ import { Game } from './game.js';
 import { computeServe, computeReturn } from './ai.js';
 import { TABLE } from './physics.js';
 import qrcode from '../vendor/qrcode.js';
+import { PHONE_DISPLAY, autoFullscreen } from './device.js';
 
 const $ = (s) => document.querySelector(s);
 const HL = TABLE.L / 2;
 
+autoFullscreen(PHONE_DISPLAY ? 'landscape' : null);
+if (PHONE_DISPLAY) document.body.classList.add('phone-display');
 const scene3d = new Scene3D($('#gl'));
 const net = new DisplayNet();
 const tracker = new PoseTracker();
@@ -47,6 +50,10 @@ function toMenu() {
 }
 document.querySelectorAll('[data-back]').forEach((b) => { b.onclick = toMenu; });
 
+const MENU_NOTE = PHONE_DISPLAY
+  ? '이 폰이 화면이에요. 가로로 세워 앞 카메라에 몸 전체가 보이게 두고, 다른 폰을 라켓으로 쓰세요.'
+  : '카메라가 있는 노트북·PC나 폰 한 대를 화면으로 쓰고, 다른 폰을 라켓으로 써요.';
+$('#menuNote').textContent = MENU_NOTE;
 // 접속 서버 연결 (QR·온라인에 필요). 실패하면 몇 초마다 다시 시도
 let netWaiters = [];
 app.netReady = new Promise((res) => netWaiters.push(res));
@@ -55,7 +62,7 @@ async function openNet() {
     const code = await net.open();
     $('#roomCode').textContent = code;
     app.netError = null;
-    $('#menuNote').textContent = '카메라가 있는 노트북·PC 한 대와 폰이 필요해요. 크롬 또는 엣지를 권장해요.';
+    $('#menuNote').textContent = MENU_NOTE;
     netWaiters.forEach((f) => f(code));
     netWaiters = [];
     if (app.screen === 'prep') buildPrepCards();

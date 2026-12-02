@@ -3,6 +3,7 @@ import * as THREE from '../vendor/three.min.js';
 import { RoomEnvironment } from '../vendor/three.min.js';
 import { TABLE, BALL_R, PADDLE } from './physics.js';
 import { Mannequin } from './avatar.js';
+import { PHONE_DISPLAY } from './device.js';
 
 const HL = TABLE.L / 2, HW = TABLE.W / 2;
 export const PLAYER_COLORS = [
@@ -188,10 +189,17 @@ function makeBall() {
   return m;
 }
 
+// 1인칭 세로 화각: 기본 76°, 아주 넓은 화면(폰 가로)은 가로 화각이 108°를 넘지 않게
+function fpFov(aspect) {
+  if (aspect < 1.2) return 84;
+  const capped = (2 * Math.atan(Math.tan((54 * Math.PI) / 180) / aspect) * 180) / Math.PI;
+  return Math.min(76, capped);
+}
+
 export class Scene3D {
   constructor(canvas) {
     const r = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, PHONE_DISPLAY ? 1.25 : 1.75));
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
     r.toneMapping = THREE.ACESFilmicToneMapping;
@@ -211,7 +219,7 @@ export class Scene3D {
     key.position.set(1.2, 9, 1.6);
     key.target.position.set(0, 0, 0);
     key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.mapSize.set(PHONE_DISPLAY ? 1024 : 2048, PHONE_DISPLAY ? 1024 : 2048);
     const sc = key.shadow.camera;
     sc.left = -3.2; sc.right = 3.2; sc.top = 4.6; sc.bottom = -4.6; sc.near = 4; sc.far = 13;
     key.shadow.bias = -0.0003;
@@ -252,8 +260,8 @@ export class Scene3D {
     a.level++;
     a.cool = 3;
     const r = this.renderer;
-    if (a.level === 1) r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.3));
-    if (a.level === 2) r.setPixelRatio(1);
+    if (a.level === 1) r.setPixelRatio(Math.min(window.devicePixelRatio || 1, PHONE_DISPLAY ? 1 : 1.3));
+    if (a.level === 2) r.setPixelRatio(PHONE_DISPLAY ? 0.8 : 1);
     if (a.level === 3) {
       this.scene.traverse((o) => { if (o.isDirectionalLight && o.shadow.map) { o.shadow.mapSize.set(1024, 1024); o.shadow.map.dispose(); o.shadow.map = null; } });
     }
@@ -305,7 +313,7 @@ export class Scene3D {
     cam.position.set(s.p[0], s.p[1], s.p[2]);
     const dx = s.p[0] * 0.35 - s.p[0], dz = -side * 1.2 - s.p[2];
     const hd = Math.hypot(dx, dz);
-    const pitch = ((aspect < 1.2 ? 24 : 25) * Math.PI) / 180;
+    const pitch = ((aspect < 1.2 ? 24 : 25 + (76 - fpFov(aspect)) * 0.3) * Math.PI) / 180;
     cam.lookAt(s.p[0] + dx, s.p[1] - Math.tan(pitch) * hd, s.p[2] + dz);
   }
   render(views, dt) {
@@ -341,7 +349,7 @@ export class Scene3D {
         this._followCam(v.player, v.rootX || 0, dt);
       }
       cam.aspect = w / h;
-      if (v.fp) cam.fov = w / h < 1.2 ? 84 : 76;
+      if (v.fp) cam.fov = fpFov(w / h);
       else cam.fov = cam === this.mirrorCam ? 34 : cam === this.orbitCam ? 40 : (w / h < 1.2 ? 58 : 48);
       cam.updateProjectionMatrix();
       r.render(this.scene, cam);

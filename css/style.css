@@ -100,3 +100,52 @@ h3 { margin: 0 0 4px; font-size: 19px; }
   .cam-box { width: 200px; }
   .prep-top { padding-left: 130px; }
 }
+
+/* 폰이 화면일 때 (가로 화면, 높이가 낮음) */
+#rotate { display: none; }
+@media (orientation: portrait) {
+  .phone-display #rotate { display: flex; position: fixed; inset: 0; z-index: 50; align-items: center; justify-content: center;
+    background: var(--bg); color: var(--fg); font-size: 22px; font-weight: 800; text-align: center; padding: 30px; }
+}
+@media (max-height: 520px) {
+  body { font-size: 14px; }
+  h2 { font-size: 20px; }
+  .back { top: 8px; left: max(8px, env(safe-area-inset-left)); padding: 6px 10px; font-size: 13px; }
+  .menu-wrap { left: max(5vw, env(safe-area-inset-left)); width: min(360px, 60vw); }
+  .logo { font-size: 46px; }
+  .tag { font-size: 15px; margin: 6px 0 14px; }
+  .menu-buttons { gap: 7px; }
+  .mbtn { padding: 10px 16px; border-radius: 12px; }
+  .mbtn b { font-size: 17px; }
+  .mbtn small { font-size: 12px; }
+  .note { font-size: 12px; margin-top: 10px; }
+  .center-card { padding: 14px 18px; min-width: min(640px, 94vw); }
+  .lobby-cols { gap: 12px; margin-top: 10px; }
+  .lobby-col { padding: 10px; }
+  .room-code { font-size: 34px; }
+  #joinCode { font-size: 22px; width: 170px; padding: 6px; }
+  .pbtn { padding: 9px 16px; font-size: 15px; }
+  .prep-top { padding: 6px 12px 0 100px; gap: 10px; }
+  .prep-top .muted { font-size: 12px; }
+  .prep-cols { top: 56px; }
+  .prep-col { padding: 0 0 8px max(10px, env(safe-area-inset-left)); }
+  .pcard { width: min(320px, 44vw); padding: 10px 12px; border-radius: 14px; }
+  .pcard-h { margin-bottom: 6px; }
+  .pcard-h b { font-size: 17px; }
+  .qr img { width: 96px; height: 96px; }
+  .qr p { font-size: 12px; }
+  .qr a { display: none; }
+  .checks { font-size: 12.5px; gap: 2px; }
+  .tip { font-size: 11px; margin-top: 6px; }
+  .view-row { margin-top: 6px; padding-top: 6px; }
+  .seg { font-size: 13px; padding: 4px 10px; }
+  .cam-box { width: 140px; top: 6px; right: max(6px, env(safe-area-inset-right)); }
+  #camMsg { font-size: 10px; padding: 3px 6px; }
+  .prep-cols.two .qr img { width: 80px; height: 80px; }
+  .score { top: 6px; left: 76px; transform: none; font-size: 18px; padding: 3px 12px; gap: 8px; }
+  .score .nm { font-size: 12px; }
+  .msg { font-size: 17px; bottom: 6vh; }
+  .msg.big { font-size: 72px; }
+  .warn { font-size: 15px; padding: 14px 16px; }
+  .warn img { width: 120px; height: 120px; }
+}

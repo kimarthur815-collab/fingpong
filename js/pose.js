@@ -1,5 +1,6 @@
 // 카메라 + MediaPipe 자세 인식. 두 명이면 화면 왼쪽/오른쪽으로 나눠 배정
 import { FilesetResolver, PoseLandmarker } from '../vendor/mediapipe/vision_bundle.js';
+import { PHONE_DISPLAY } from './device.js';
 
 export class PoseTracker {
   constructor() {
@@ -12,7 +13,7 @@ export class PoseTracker {
     this.numPoses = 1;
     this.lastVT = -1;
     this.inferMs = 0;
-    this.model = 'full';
+    this.model = PHONE_DISPLAY ? 'lite' : 'full'; // 폰은 가벼운 모델로 시작
     this.slowFrames = 0;
     this.result = null;
     this.fresh = false;
@@ -23,7 +24,10 @@ export class PoseTracker {
     if (this.stream) return;
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
-      video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+      // 폰이 화면일 땐 앞 카메라를 낮은 해상도로 (인식은 256px로 줄여서 하므로 정확도 차이 거의 없음)
+      video: PHONE_DISPLAY
+        ? { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }
+        : { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
     });
     this.video.srcObject = this.stream;
     await this.video.play();
