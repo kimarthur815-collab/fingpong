@@ -32,11 +32,12 @@
   #status.ok { color:var(--ok); }
   .hint { color:var(--mut); font-size:15px; }
   #score { text-align:center; font-size:44px; font-weight:800; letter-spacing:.06em; }
-  #game[hidden], #check[hidden], #start[hidden], #main[hidden] { display:none; }
+  #game[hidden], #check[hidden], #start[hidden], #main[hidden], #skip[hidden] { display:none; }
+  #skip { margin: 8px 0 14px; }
 </style>
 <script src="vendor/peerjs.min.js"></script>
-<script type="importmap" id="vmap">{"imports": {"./js/ai-worker.js": "./js/ai-worker.js?v=c287c5ac", "./js/ai.js": "./js/ai.js?v=c287c5ac", "./js/avatar.js": "./js/avatar.js?v=c287c5ac", "./js/body.js": "./js/body.js?v=c287c5ac", "./js/device.js": "./js/device.js?v=c287c5ac", "./js/game.js": "./js/game.js?v=c287c5ac", "./js/main.js": "./js/main.js?v=c287c5ac", "./js/net.js": "./js/net.js?v=c287c5ac", "./js/phone.js": "./js/phone.js?v=c287c5ac", "./js/physics.js": "./js/physics.js?v=c287c5ac", "./js/pose-worker.js": "./js/pose-worker.js?v=c287c5ac", "./js/pose.js": "./js/pose.js?v=c287c5ac", "./js/rules.js": "./js/rules.js?v=c287c5ac", "./js/scene.js": "./js/scene.js?v=c287c5ac", "./js/sfx.js": "./js/sfx.js?v=c287c5ac", "./vendor/mediapipe/vision_bundle.js": "./vendor/mediapipe/vision_bundle.js?v=c287c5ac", "./vendor/qrcode.js": "./vendor/qrcode.js?v=c287c5ac", "./vendor/three.min.js": "./vendor/three.min.js?v=c287c5ac"}}</script>
-<script type="module" src="js/phone.js?v=c287c5ac"></script>
+<script type="importmap" id="vmap">{"imports": {"./js/ai-worker.js": "./js/ai-worker.js?v=f469af3f", "./js/ai.js": "./js/ai.js?v=f469af3f", "./js/avatar.js": "./js/avatar.js?v=f469af3f", "./js/body.js": "./js/body.js?v=f469af3f", "./js/device.js": "./js/device.js?v=f469af3f", "./js/game.js": "./js/game.js?v=f469af3f", "./js/main.js": "./js/main.js?v=f469af3f", "./js/net.js": "./js/net.js?v=f469af3f", "./js/phone.js": "./js/phone.js?v=f469af3f", "./js/physics.js": "./js/physics.js?v=f469af3f", "./js/pose-worker.js": "./js/pose-worker.js?v=f469af3f", "./js/pose.js": "./js/pose.js?v=f469af3f", "./js/records.js": "./js/records.js?v=f469af3f", "./js/rules.js": "./js/rules.js?v=f469af3f", "./js/scene.js": "./js/scene.js?v=f469af3f", "./js/sfx.js": "./js/sfx.js?v=f469af3f", "./vendor/mediapipe/vision_bundle.js": "./vendor/mediapipe/vision_bundle.js?v=f469af3f", "./vendor/qrcode.js": "./vendor/qrcode.js?v=f469af3f", "./vendor/three.min.js": "./vendor/three.min.js?v=f469af3f"}}</script>
+<script type="module" src="js/phone.js?v=f469af3f"></script>
 </head>
 <body>
 <main>
@@ -60,6 +61,7 @@
     </div>
     <div id="game" hidden>
       <div id="score">0 : 0</div>
+      <button id="skip" class="big" hidden>리플레이 건너뛰기</button>
       <p class="hint" style="text-align:center">라켓이 틀어졌으면 똑바로 세우고 누르세요</p>
       <button id="calib2" class="big alt">영점 다시 맞추기</button>
     </div>

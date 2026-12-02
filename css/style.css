@@ -29,6 +29,13 @@ h3 { margin: 0 0 4px; font-size: 19px; }
 .mbtn:hover, .mbtn:focus-visible { transform: translateX(6px); border-color: var(--red); background: rgba(30, 14, 14, 0.85); outline: none; }
 .note { color: var(--mut); font-size: 14px; margin-top: 22px; }
 
+.recbtn { margin-top: 12px; background: transparent; color: var(--mut); border: 1px solid var(--bd); border-radius: 12px; padding: 8px 18px; font-size: 15px; }
+.recbtn:hover { color: var(--fg); border-color: var(--fg); }
+.rec { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 17px; text-align: left; }
+.rec td { padding: 8px 6px; border-bottom: 1px solid var(--bd); }
+.rec td:last-child { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.score .gm { font-size: 15px; color: var(--mut); border: 1px solid var(--bd); border-radius: 8px; padding: 0 7px; }
+
 /* 공통 카드/버튼 */
 .back { position: absolute; left: 22px; top: 20px; background: var(--card); color: var(--fg); border: 1px solid var(--bd); border-radius: 12px; padding: 10px 16px; z-index: 5; }
 .back.small { padding: 6px 12px; font-size: 14px; opacity: 0.75; }

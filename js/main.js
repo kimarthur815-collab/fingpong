@@ -9,6 +9,7 @@ import { TABLE } from './physics.js';
 import qrcode from '../vendor/qrcode.js';
 import { PHONE_DISPLAY, autoFullscreen } from './device.js';
 import { Sfx } from './sfx.js';
+import { Records } from './records.js';
 
 const $ = (s) => document.querySelector(s);
 const HL = TABLE.L / 2;
@@ -19,6 +20,7 @@ const scene3d = new Scene3D($('#gl'));
 const sfx = new Sfx();
 window.addEventListener('pointerdown', () => sfx.unlock(), true);
 window.addEventListener('keydown', () => sfx.unlock(), true);
+window.addEventListener('pointerdown', () => { if (app.game && app.game.state === 'replay') app.game.skipReplay(); });
 const net = new DisplayNet();
 const tracker = new PoseTracker();
 const humans = [new HumanPlayer(0), new HumanPlayer(1)];
@@ -27,6 +29,10 @@ const app = {
   netReady: null, netError: null, camError: null, lastRemoteReadySent: null,
 };
 window.__fingpong = { app, humans, net, tracker, scene3d }; // 테스트용
+// 경기 설정 (마지막 선택을 기억)
+app.settings = (() => { try { return { level: 'normal', bestOf: 1, ...JSON.parse(localStorage.getItem('fingpong-settings') || '{}') }; } catch (e) { return { level: 'normal', bestOf: 1 }; } })();
+function saveSettings() { try { localStorage.setItem('fingpong-settings', JSON.stringify(app.settings)); } catch (e) { /* */ } }
+const LEVEL_KO = { easy: '쉬움', normal: '보통', hard: '어려움' };
 
 // ---------- CPU 계산 (웹 워커) ----------
 let worker = null;
@@ -79,6 +85,23 @@ async function openNet() {
 }
 openNet();
 
+$('#recBtn').onclick = () => { showRecords(); show('records'); };
+function showRecords() {
+  const r = Records.get();
+  const row = (label, key, a = '승', b = '패') => {
+    const w = r.wins[key];
+    return `<tr><td>${label}</td><td>${w ? `${w[0]}${a} ${w[1]}${b}` : '—'}</td></tr>`;
+  };
+  const best = (x, unit) => (x ? `${x.v}${unit} <small class="muted">${x.date}</small>` : '—');
+  $('#recBody').innerHTML = `
+    <table class="rec">
+      ${row('CPU 쉬움', 'cpu-easy')}${row('CPU 보통', 'cpu-normal')}${row('CPU 어려움', 'cpu-hard')}
+      ${row('둘이 하기', 'local', ' (1P 승)', ' (2P 승)')}${row('온라인', 'online')}
+      <tr><td>최고 타구 속도</td><td>${best(r.speed, 'km/h')}</td></tr>
+      <tr><td>최고 회전수</td><td>${best(r.spin, 'rpm')}</td></tr>
+      <tr><td>최장 랠리</td><td>${best(r.rally, '타')}</td></tr>
+    </table>`;
+}
 document.querySelectorAll('.mbtn').forEach((b) => {
   b.onclick = () => {
     const mode = b.dataset.mode;
@@ -103,6 +126,7 @@ $('#joinBtn').onclick = async () => {
   }
 };
 net.on('remote', (link) => {
+  if (!link.guest) link.send('settings', { bestOf: app.settings.bestOf });
   if (link.guest) return; // 내가 들어간 경우는 joinBtn에서 처리
   if (app.screen === 'lobby') enterPrep('online', 0);
 });
@@ -114,7 +138,8 @@ net.on('remote-lost', () => {
 });
 net.on('remote-msg', (d) => {
   if (d.type === 'ready') app.remoteReady = !!d.ready;
-  else if (d.type === 'start') startGame(d.firstServer || 0);
+  else if (d.type === 'start') { if (d.bestOf) app.remoteBestOf = d.bestOf; startGame(d.firstServer || 0, d.bestOf); }
+  else if (d.type === 'settings') { app.remoteBestOf = d.bestOf; if (app.screen === 'prep') buildPrepCards(); }
   else if (app.game) app.game.onRemote(d, performance.now());
 });
 
@@ -137,7 +162,7 @@ net.on('phone-msg', (slot, d) => {
   if (d.type === 'calib') {
     const ok = h.calibrate(link && link.sample);
     net.sendPhone(slot, { type: 'info', text: ok ? '영점을 맞췄어요' : '폰을 똑바로 세운 채로 다시 눌러 주세요' });
-  } else if (d.type === 'hand') h.hand = d.hand === 'L' ? 'L' : 'R';
+  } else if (d.type === 'skip') { if (app.game) app.game.skipReplay(); } else if (d.type === 'hand') h.hand = d.hand === 'L' ? 'L' : 'R';
   else if (d.type === 'ready') h.readyFlag = !!d.ready;
 });
 
@@ -175,6 +200,14 @@ function qrImg(url) {
   q.make();
   return q.createDataURL(5, 2);
 }
+function settingsRows() {
+  const seg = (key, val, label) => `<button class="seg ${app.settings[key] === val ? 'on' : ''}" data-set="${key}" data-val="${val}">${label}</button>`;
+  let h = '';
+  if (app.mode === 'cpu') h += `<div class="view-row"><span class="muted">CPU 난이도</span>${seg('level', 'easy', '쉬움')}${seg('level', 'normal', '보통')}${seg('level', 'hard', '어려움')}</div>`;
+  if (app.mode === 'online' && net.remote && net.remote.guest) h += `<div class="view-row"><span class="muted">경기 길이</span><span>${app.remoteBestOf || 1}게임 <small class="muted">(방장이 정해요)</small></span></div>`;
+  else h += `<div class="view-row"><span class="muted">경기 길이</span>${seg('bestOf', 1, '1게임')}${seg('bestOf', 3, '3게임')}${seg('bestOf', 5, '5게임')}</div>`;
+  return h;
+}
 function buildPrepCards() {
   const cols = $('#prepCols');
   cols.innerHTML = '';
@@ -199,6 +232,7 @@ function buildPrepCards() {
           <li data-k="ready">준비 완료 <small>폰에서 누르기</small></li>
         </ul>
         <p class="tip" id="tip${i}" hidden>폰을 휘둘러 보세요. 캐릭터가 똑같이 따라 하면 잘 된 거예요.</p>
+        ${i === app.local[0] ? settingsRows() : ''}
         <div class="view-row"><span class="muted">경기 시점</span>
           <button class="seg ${humans[i].view === 'fp' ? 'on' : ''}" data-view="fp" data-p="${i}">1인칭</button>
           <button class="seg ${humans[i].view === 'tp' ? 'on' : ''}" data-view="tp" data-p="${i}">3인칭</button></div>
@@ -206,6 +240,15 @@ function buildPrepCards() {
       ${app.local.length === 2 ? '' : `<div class="stage" id="stage${i}"></div>`}`;
     cols.appendChild(col);
   }
+  cols.querySelectorAll('[data-set]').forEach((b) => {
+    b.onclick = () => {
+      const key = b.dataset.set;
+      app.settings[key] = key === 'bestOf' ? +b.dataset.val : b.dataset.val;
+      saveSettings();
+      cols.querySelectorAll(`[data-set="${key}"]`).forEach((x) => x.classList.toggle('on', x.dataset.val === String(app.settings[key])));
+      if (key === 'bestOf' && app.mode === 'online' && net.remote) net.remote.send('settings', { bestOf: app.settings.bestOf });
+    };
+  });
   cols.querySelectorAll('[data-view]').forEach((b) => {
     b.onclick = () => {
       const i = +b.dataset.p;
@@ -245,7 +288,7 @@ function updatePrep(now) {
     if (r && app.lastRemoteReadySent !== allReady) { r.send('ready', { ready: allReady }); app.lastRemoteReadySent = allReady; }
     if (r && allReady && app.remoteReady && !r.guest && !app.starting) {
       app.starting = 1;
-      r.send('start', { firstServer: 0 });
+      r.send('start', { firstServer: 0, bestOf: app.settings.bestOf });
       startGame(0);
     }
     $('#prepHint').textContent = allReady ? (app.remoteReady ? '시작합니다' : '상대가 준비되면 시작해요') : '폰으로 QR을 찍어 연결한 뒤, 카메라 앞에서 몸이 잘 따라 움직이는지 확인하세요';
@@ -264,20 +307,33 @@ async function keepAwake() {
   try { if ('wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } } catch (e) { /* 지원 안 함 */ }
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && app.game) keepAwake(); });
-function startGame(firstServer) {
+function startGame(firstServer, bestOf) {
   app.lastRemoteReadySent = null;
+  const guest = app.mode === 'online' && net.remote && net.remote.guest;
+  app.bestOf = bestOf || (guest ? app.remoteBestOf || 1 : app.settings.bestOf);
   keepAwake();
   for (const i of app.local) humans[i].lockDepth();
   app.game = new Game({
-    mode: app.mode, humans, net, localIndex: app.localIndex, planner, firstServer,
+    mode: app.mode, humans, net, localIndex: app.localIndex, planner, firstServer, bestOf: app.bestOf, level: app.settings.level,
     onEvent: (e) => {
       if (e.type === 'point' || e.type === 'rally') sendPhones({ type: 'score', score: e.score || app.game.match.score });
       if (e.type === 'over') {
         sfx.over(app.mode !== 'online' || e.winner === app.localIndex);
+        sfx.applause(1);
+        saveResult(e.winner);
         showOver(e);
       }
-      if (e.type === 'point' && !e.res.let && !app.game.match.over) sfx.point();
+      if (e.type === 'point' && !e.res.let) {
+        if (!app.game.match.over) (e.res.gameWon >= 0 ? sfx.game() : sfx.point());
+        sfx.applause(e.great ? 0.85 : 0.3);
+        Records.rally(e.rallyHits, app.mode);
+      }
       if (e.type === 'bounce') sfx.bounce(e.speed);
+      if (e.type === 'floor') sfx.floor(e.speed);
+      if (e.type === 'net') sfx.net(e.speed);
+      if (e.type === 'murmur') sfx.murmur();
+      if (e.type === 'replay') sendPhones({ type: 'replay', on: e.on });
+      if (e.type === 'hit' && app.local.includes(e.who) && app.game.kind[e.who] === 'human') Records.hit(e.speed, e.spin, app.mode);
       if (e.type === 'hit') {
         sfx.hit(e.power);
         scene3d.impact(e.p, e.power);
@@ -294,6 +350,11 @@ function startGame(firstServer) {
   sendPhones({ type: 'screen', screen: 'game' });
   sendPhones({ type: 'score', score: [0, 0] });
 }
+function saveResult(w) {
+  if (app.mode === 'cpu') Records.result(`cpu-${app.settings.level}`, w === 0 ? 1 : 0, w === 0 ? 0 : 1);
+  else if (app.mode === 'local') Records.result('local', w === 0 ? 1 : 0, w === 1 ? 1 : 0);
+  else if (app.mode === 'online') Records.result('online', w === app.localIndex ? 1 : 0, w === app.localIndex ? 0 : 1);
+}
 function name(i) {
   if (!app.game) return `${i + 1}P`;
   if (app.game.kind[i] === 'cpu') return 'CPU';
@@ -304,7 +365,8 @@ function updateHud() {
   const g = app.game;
   const m = g.match;
   const srv = (i) => `<span class="srv ${m.server === i && g.state !== 'over' ? '' : 'off'}"></span>`;
-  $('#score').innerHTML = `<span class="nm">${srv(0)}${name(0)}</span>${m.score[0]} : ${m.score[1]}<span class="nm">${name(1)}${srv(1)}</span>`;
+  const gm = (i) => (m.bestOf > 1 ? `<span class="gm">${m.games[i]}</span>` : '');
+  $('#score').innerHTML = `<span class="nm">${srv(0)}${name(0)}</span>${gm(0)}${m.score[0]} : ${m.score[1]}${gm(1)}<span class="nm">${name(1)}${srv(1)}</span>`;
   const msg = $('#msg');
   msg.textContent = g.message;
   msg.classList.toggle('big', g.state === 'countdown');
@@ -325,7 +387,7 @@ function updateHud() {
 function showOver(e) {
   const w = e.winner;
   $('#overTitle').textContent = app.mode === 'online' ? (w === app.localIndex ? '승리!' : '패배') : `${name(w)} 승리!`;
-  $('#overScore').textContent = `${e.score[0]} : ${e.score[1]}`;
+  $('#overScore').textContent = e.games && app.bestOf > 1 ? `게임 ${e.games[0]} : ${e.games[1]}` : `${e.score[0]} : ${e.score[1]}`;
   const guest = app.mode === 'online' && net.remote && net.remote.guest;
   $('#againBtn').hidden = guest;
   $('#overNote').textContent = guest ? '방장이 다시 시작할 수 있어요' : '';
@@ -334,7 +396,7 @@ function showOver(e) {
 $('#againBtn').onclick = () => {
   if (app.mode === 'online') {
     if (!net.remote) return toMenu();
-    net.remote.send('start', { firstServer: 0 });
+    net.remote.send('start', { firstServer: 0, bestOf: app.settings.bestOf });
   }
   startGame(0);
 };
@@ -393,18 +455,24 @@ function frame(now) {
   } else if ((app.screen === 'hud' || app.screen === 'over') && app.game) {
     const g = app.game;
     g.update(now, dt);
-    const v = g.view();
+    const live = g.view();
+    if (g.state !== 'replay') g.record(live);
+    const rf = g.state === 'replay' ? g.replayFrame() : null;
+    const v = rf || live;
     for (const i of [0, 1]) {
       scene3d.avatars[i].update(v.avatars[i]);
       if (v.paddles[i]) scene3d.setPaddle(i, v.paddles[i].p, v.paddles[i].q); else scene3d.setPaddle(i, [0, 0, 0], [0, 0, 0, 1], false);
     }
-    scene3d.setBall(g.world.ball.p, g.world.ball.w, dt, true);
+    if (rf) scene3d.setBall(rf.ball, rf.w, dt * g.replay.speed, true);
+    else scene3d.setBall(g.world.ball.p, g.world.ball.w, dt, true);
     const viewOf = (i, rect) => (humans[i].view === 'fp'
       ? { player: i, rect, fp: true, eye: humans[i].eye() }
       : { player: i, rect, rootX: g.rootX(i) });
-    if (app.mode === 'local') views.push(viewOf(0, [0, 0, 0.5, 1]), viewOf(1, [0.5, 0, 0.5, 1]));
+    if (rf) views.push({ replay: true, ball: rf.ball, rect: [0, 0, 1, 1] }); // 리플레이는 옆에서 보는 중계 시점
+    else if (app.mode === 'local') views.push(viewOf(0, [0, 0, 0.5, 1]), viewOf(1, [0.5, 0, 0.5, 1]));
     else views.push(viewOf(app.mode === 'online' ? app.localIndex : 0, [0, 0, 1, 1]));
     if (app.screen === 'hud') updateHud();
+    $('#splitLine').hidden = app.mode !== 'local' || !!rf;
   } else {
     const t = now / 1000;
     idleView(t);

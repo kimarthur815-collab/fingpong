@@ -7,7 +7,7 @@
 //  - 판정은 "다음에 쳐야 할 사람"의 화면이 한다(토스 중엔 서버). 판정 결과만 보내서 점수를 맞춘다.
 import { World, makePaddle, setPaddlePose, teleportPaddle, predict, v3, TABLE } from './physics.js';
 import { Match, SIDE } from './rules.js';
-import { CpuPlayer } from './ai.js';
+import { CpuPlayer, LEVELS } from './ai.js';
 import { proceduralJoints, JOINTS } from './body.js';
 
 const HL = TABLE.L / 2;
@@ -15,7 +15,7 @@ export const HIT_ASSIST = 0.035; // 타격 보정: 라켓 판 가장자리를 3.
 const POINT_PAUSE = 1.8;
 
 export class Game {
-  constructor({ mode, humans, net, localIndex = 0, planner, firstServer = 0, onEvent }) {
+  constructor({ mode, humans, net, localIndex = 0, planner, firstServer = 0, onEvent, bestOf = 1, level = 'normal' }) {
     this.mode = mode;
     this.net = net;
     this.humans = humans;
@@ -26,12 +26,17 @@ export class Game {
     this.world.paddles.push(...this.pads);
     this.local = mode === 'online' ? [localIndex] : mode === 'local' ? [0, 1] : [0];
     this.kind = [0, 1].map((i) => (this.local.includes(i) ? 'human' : mode === 'cpu' ? 'cpu' : 'remote'));
-    if (mode === 'cpu') this.cpu = new CpuPlayer(1);
+    if (mode === 'cpu') this.cpu = new CpuPlayer(1, LEVELS[level] || LEVELS.normal);
+    this.level = level;
     this.pads.forEach((pd, i) => {
       if (this.kind[i] === 'human') pd.margin = HIT_ASSIST;
       if (this.kind[i] === 'remote') pd.enabled = false;
     });
-    this.match = new Match({ firstServer });
+    this.match = new Match({ firstServer, bestOf });
+    this.rallyHits = 0;
+    this.lastHitSpeed = 0;
+    this.rec = []; // 리플레이용 최근 프레임
+    this.replay = null;
     this.state = 'countdown';
     this.timer = 3.2;
     this.message = '';
@@ -58,6 +63,9 @@ export class Game {
   startRally() {
     const m = this.match;
     m.resetRally();
+    this.rallyHits = 0;
+    this.lastHitSpeed = 0;
+    this.murmured = false;
     this.world.live = false;
     this.planToken++;
     const s = m.server;
@@ -111,10 +119,15 @@ export class Game {
     if (this.state === 'point') {
       this.timer -= dt;
       this._sounds(W.step(dt));
-      if (this.timer <= 0) {
-        if (this.match.over) { this.state = 'over'; this.onEvent({ type: 'over', winner: this.match.winner, score: this.match.score.slice() }); }
-        else { this.state = 'play'; this.startRally(); }
-      }
+      // 멋진 포인트면 득점 문구를 잠깐 보여준 뒤 슬로 리플레이
+      if (this.replayWanted && this.timer < POINT_PAUSE - 1.3) this._startReplay();
+      else if (this.timer <= 0) this._finishPoint();
+      return;
+    }
+    if (this.state === 'replay') {
+      const r = this.replay;
+      r.t += dt * r.speed;
+      if (r.t >= r.end) this._finishPoint();
       return;
     }
     if (this.state !== 'play') return;
@@ -127,6 +140,7 @@ export class Game {
       if (e.type === 'paddle') {
         const who = e.id === 'p0' ? 0 : 1;
         const power = Math.abs(v3.dot(v3.sub(e.vin, e.vpaddle), e.n)); // 라켓에 부딪힌 속도
+        this._countHit(v3.len(e.vout));
         this.onEvent({ type: 'hit', who, p: e.p, power, speed: v3.len(e.vout), spin: v3.len(e.wout) / (2 * Math.PI) });
         if (this.kind[who] === 'cpu') this.cpu.onHit();
         if (this.online && this.kind[who] === 'human') this._sendHit(e, now, W);
@@ -144,8 +158,76 @@ export class Game {
     if (!res && this.iJudge()) res = m.tick(dt, W.ball);
     if (res) this._result(res);
   }
+  // 포인트가 끝난 뒤: 다음 게임 / 다음 랠리 / 경기 끝
+  _finishPoint() {
+    this.replay = null;
+    this.replayWanted = false;
+    this.onEvent({ type: 'replay', on: false });
+    const m = this.match;
+    if (m.over) {
+      this.state = 'over';
+      this.onEvent({ type: 'over', winner: m.winner, score: m.score.slice(), games: m.games.slice() });
+      return;
+    }
+    if (m.gameWinner >= 0) {
+      m.nextGame();
+      this.state = 'play';
+      this.startRally();
+      this._say(`게임 ${m.gameNo} — ${this._serveMsg()}`);
+      return;
+    }
+    this.state = 'play';
+    this.startRally();
+  }
+  skipReplay() { if (this.state === 'replay') this._finishPoint(); }
+  _startReplay() {
+    this.replayWanted = false;
+    const tEnd = this.pointT + 0.45;
+    const frames = this.rec.filter((f) => f.t >= this.pointT - 2.8 && f.t <= tEnd);
+    if (frames.length < 10) return;
+    this.replay = { frames, t: frames[0].t, end: frames[frames.length - 1].t, speed: 0.4 };
+    this.state = 'replay';
+    this._say('리플레이 — 누르면 건너뛰기');
+    this.onEvent({ type: 'replay', on: true });
+  }
+  // 그리는 쪽(main)에서 매 프레임 넣어 줌
+  record(view) {
+    if (this.state === 'replay') return;
+    const b = this.world.ball;
+    this.rec.push({
+      t: this.world.t, ball: b.p.slice(), w: b.w.slice(),
+      av: view.avatars.map((J) => (J ? Object.fromEntries(Object.entries(J).map(([k, v]) => [k, v.slice()])) : null)),
+      pd: view.paddles.map((p) => (p ? { p: p.p.slice(), q: p.q.slice() } : null)),
+    });
+    while (this.rec.length && this.rec[0].t < this.world.t - 6) this.rec.shift();
+  }
+  // 리플레이 중 현재 장면 (가까운 두 프레임 보간)
+  replayFrame() {
+    const r = this.replay;
+    if (!r) return null;
+    const F = r.frames;
+    let k = 0;
+    while (k < F.length - 2 && F[k + 1].t < r.t) k++;
+    const a = F[k], b = F[k + 1] || a;
+    const u = b.t > a.t ? Math.min(1, Math.max(0, (r.t - a.t) / (b.t - a.t))) : 0;
+    const L = (x, y) => x.map((v, i) => v + (y[i] - v) * u);
+    return {
+      ball: L(a.ball, b.ball), w: a.w,
+      avatars: a.av.map((J, i) => (J && b.av[i] ? Object.fromEntries(Object.keys(J).map((key) => [key, L(J[key], b.av[i][key])])) : J)),
+      paddles: a.pd.map((p, i) => (p && b.pd[i] ? { p: L(p.p, b.pd[i].p), q: u < 0.5 ? p.q : b.pd[i].q } : p)),
+    };
+  }
   _sounds(events) {
-    for (const e of events) if (e.type === 'table' && e.top) this.onEvent({ type: 'bounce', p: e.p, speed: Math.abs(e.vin[1]) });
+    for (const e of events) {
+      if (e.type === 'table' && e.top) this.onEvent({ type: 'bounce', p: e.p, speed: Math.abs(e.vin[1]) });
+      else if (e.type === 'floor') this.onEvent({ type: 'floor', speed: Math.abs(e.vin[1]) });
+      else if (e.type === 'net') this.onEvent({ type: 'net', speed: v3.len(e.vin) });
+    }
+  }
+  _countHit(speed) {
+    this.rallyHits++;
+    this.lastHitSpeed = speed;
+    if (this.rallyHits === 8 && !this.murmured) { this.murmured = true; this.onEvent({ type: 'murmur' }); }
   }
   _afterHit(who) {
     const other = 1 - who;
@@ -164,7 +246,11 @@ export class Game {
       const who = res.point === 0 ? '1P' : this.kind[1] === 'cpu' ? 'CPU' : '2P';
       this._say(`${res.reason} — ${who} 득점`, 1.5);
     }
-    this.onEvent({ type: 'point', res, score: this.match.score.slice() });
+    this.pointT = this.world.t;
+    // 멋진 포인트: 6타 이상 랠리이거나 마지막 공이 54km/h(15m/s) 이상 (임시 기준)
+    const great = !res.let && (this.rallyHits >= 6 || this.lastHitSpeed >= 15);
+    this.replayWanted = great;
+    this.onEvent({ type: 'point', res, score: this.match.score.slice(), games: this.match.games.slice(), rallyHits: this.rallyHits, great });
     if (this.online && !fromRemote) this.net.remote && this.net.remote.send(res.let ? 'let' : 'point', { winner: res.point, reason: res.reason });
     this.state = 'point';
     this.timer = POINT_PAUSE;
@@ -217,6 +303,7 @@ export class Game {
     }
     if (this.state === 'over') return;
     const W = this.world;
+    if ((d.type === 'toss' || d.type === 'hit') && (this.state === 'point' || this.state === 'replay')) this._finishPoint(); // 상대가 먼저 다음 서브를 시작함
     if (d.type === 'toss') {
       if (this.match.phase !== 'hold') return;
       this._catchUp(d.T, d.p, d.v, [0, 0, 0], now);
@@ -225,6 +312,7 @@ export class Game {
     } else if (d.type === 'hit') {
       const ev = this._catchUp(d.T, d.p, d.v, d.w, now);
       const e = { type: 'paddle', id: 'p' + d.by, p: d.p, vin: d.vin, win: d.win, vout: d.v, wout: d.w };
+      this._countHit(v3.len(d.v));
       // 반발 후 속도 변화 ≈ (1+반발계수) × 부딪힌 속도
       this.onEvent({ type: 'hit', who: d.by, p: d.p, power: v3.len(v3.sub(d.v, d.vin)) / 1.75, speed: v3.len(d.v), spin: v3.len(d.w) / (2 * Math.PI) });
       if (this.state !== 'play') return;
@@ -241,7 +329,7 @@ export class Game {
       }
       if (res) this._result(res);
     } else if (d.type === 'point' || d.type === 'let') {
-      if (this.state === 'point') return;
+      if (this.state === 'point' || this.state === 'replay') return;
       const res = d.type === 'let' ? this.match.applyLet() : this.match.applyPoint(d.winner, d.reason);
       if (res) this._result(res, true);
     }

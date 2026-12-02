@@ -7,12 +7,25 @@ export const SIDE = [1, -1]; // 플레이어 0은 +z 쪽, 1은 -z 쪽
 const other = (i) => 1 - i;
 
 export class Match {
-  constructor({ firstServer = 0, pointsToWin = 11 } = {}) {
+  constructor({ firstServer = 0, pointsToWin = 11, bestOf = 1 } = {}) {
     this.score = [0, 0];
+    this.games = [0, 0]; // 이긴 게임 수
+    this.bestOf = bestOf; // 1·3·5게임
+    this.gameNo = 1;
     this.firstServer = firstServer;
     this.server = firstServer;
     this.pointsToWin = pointsToWin;
-    this.winner = -1;
+    this.winner = -1; // 경기(매치) 승자
+    this.gameWinner = -1; // 방금 끝난 게임의 승자 (다음 게임 전까지)
+    this.resetRally();
+  }
+  // 다음 게임: 점수 초기화, 앞 게임에서 먼저 서브한 사람이 이번엔 먼저 리시브 (ITTF)
+  nextGame() {
+    this.score = [0, 0];
+    this.gameNo++;
+    this.firstServer = other(this.firstServer);
+    this.server = this.firstServer;
+    this.gameWinner = -1;
     this.resetRally();
   }
   get receiver() { return other(this.server); }
@@ -39,9 +52,14 @@ export class Match {
     this.score[winner]++;
     this.phase = 'dead';
     const [a, b] = this.score;
-    if ((a >= this.pointsToWin || b >= this.pointsToWin) && Math.abs(a - b) >= 2) this.winner = a > b ? 0 : 1;
-    const res = { point: winner, reason, score: this.score.slice(), winner: this.winner };
-    if (this.winner < 0) this._updateServer();
+    if ((a >= this.pointsToWin || b >= this.pointsToWin) && Math.abs(a - b) >= 2) {
+      const g = a > b ? 0 : 1;
+      this.games[g]++;
+      this.gameWinner = g;
+      if (this.games[g] >= Math.ceil(this.bestOf / 2)) this.winner = g;
+    }
+    const res = { point: winner, reason, score: this.score.slice(), games: this.games.slice(), gameWon: this.gameWinner, winner: this.winner };
+    if (this.gameWinner < 0) this._updateServer();
     return res;
   }
   _let() {

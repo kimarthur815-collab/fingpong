@@ -11,16 +11,14 @@ const randn = () => {
   return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
 };
 
-// 한 단계 난이도 (임시값)
-export const CPU_LEVEL = {
-  reaction: 0.15, // 상대가 친 뒤 반응까지(초)
-  moveSpeed: 3.2, // 몸 이동 최대 속도(m/s)
-  angleNoise: 0.7 * deg,
-  speedNoise: 0.03,
-  timeNoise: 0.004,
-  targetX: 0.5, // 상대 코트 좌우 목표 범위(±m)
-  targetDepth: [0.55, 1.05], // 네트로부터 목표 거리(m)
+// CPU 난이도 3단계 (값은 임시)
+const LEVELS = {
+  easy: { name: 'easy', reaction: 0.26, moveSpeed: 2.2, angleNoise: 1.7 * deg, speedNoise: 0.06, timeNoise: 0.008, targetX: 0.3, targetDepth: [0.7, 1.0], power: 0.75 },
+  normal: { name: 'normal', reaction: 0.15, moveSpeed: 3.2, angleNoise: 0.7 * deg, speedNoise: 0.03, timeNoise: 0.004, targetX: 0.5, targetDepth: [0.55, 1.05], power: 1 },
+  hard: { name: 'hard', reaction: 0.1, moveSpeed: 4.0, angleNoise: 0.4 * deg, speedNoise: 0.02, timeNoise: 0.003, targetX: 0.62, targetDepth: [0.5, 1.15], power: 1.15 },
 };
+export { LEVELS };
+export const CPU_LEVEL = LEVELS.normal;
 
 // 3x3 기저(열벡터 x,y,z) → 쿼터니언
 export function quatFromBasis(x, y, z) {
@@ -156,10 +154,10 @@ export const STYLES = {
   push: { name: 'push', speed: 2.8, beta: -6 * deg },
   block: { name: 'block', speed: 2.2, beta: 8 * deg },
 };
-const variants = (st) => [
-  { speed: st.speed, beta: st.beta },
-  { speed: st.speed * 0.8, beta: st.beta + 8 * deg },
-  { speed: st.speed * 1.2, beta: st.beta - 8 * deg },
+const variants = (st, k = 1) => [
+  { speed: st.speed * k, beta: st.beta },
+  { speed: st.speed * 0.8 * k, beta: st.beta + 8 * deg },
+  { speed: st.speed * 1.2 * k, beta: st.beta - 8 * deg },
 ];
 
 // ---- 계산만 하는 순수 함수 (웹 워커에서도 실행) ----
@@ -204,7 +202,7 @@ export function computeReturn({ ball, side, body, level }) {
   if (low || back > 250) order = [STYLES.push, STYLES.loop, STYLES.block];
   else if (v3.len(hitS.v) > 11) order = [STYLES.block, STYLES.drive];
   else order = Math.random() < 0.3 ? [STYLES.loop, STYLES.drive, STYLES.block] : [STYLES.drive, STYLES.loop, STYLES.block];
-  const combos = order.flatMap(variants);
+  const combos = order.flatMap((st) => variants(st, L.power || 1)); // 난이도별 스윙 세기
   const sol = solve(hitS, side, combos, [tx, tz], 'rally', 300);
   if (sol) return { hitS, n: sol.n, V: sol.V, style: 'rally', face: best.stance.face, stance: best.stance };
   // 해를 못 찾음: 대충 막기

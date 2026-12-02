@@ -121,6 +121,7 @@ function onMsg(d) {
     if (navigator.vibrate) navigator.vibrate(Math.round(14 + 70 * k));
     return;
   }
+  if (d.type === 'replay') { $('skip').hidden = !d.on; return; }
   if (d.type === 'screen') {
     $('check').hidden = d.screen !== 'check';
     $('game').hidden = d.screen !== 'game';
@@ -145,6 +146,7 @@ const calib = () => {
   $('sub').textContent = '영점을 맞췄어요';
 };
 $('calib').onclick = calib;
+$('skip').onclick = () => { if (net) net.send({ type: 'skip' }); $('skip').hidden = true; };
 $('calib2').onclick = calib;
 $('ready').onclick = () => {
   ready = !ready;

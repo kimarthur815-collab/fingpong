@@ -11,10 +11,10 @@
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ccircle cx=%2212%22 cy=%2212%22 r=%2210%22 fill=%22%23e5483b%22/%3E%3Crect x=%2219%22 y=%2219%22 width=%225%22 height=%2211%22 rx=%222%22 transform=%22rotate(-45 21 24)%22 fill=%22%23c9a06a%22/%3E%3Ccircle cx=%2226%22 cy=%227%22 r=%223%22 fill=%22%23fff%22/%3E%3C/svg%3E">
 <title>FINGPONG</title>
-<link rel="stylesheet" href="css/style.css?v=c287c5ac">
+<link rel="stylesheet" href="css/style.css?v=f469af3f">
 <script src="vendor/peerjs.min.js"></script>
-<script type="importmap" id="vmap">{"imports": {"./js/ai-worker.js": "./js/ai-worker.js?v=c287c5ac", "./js/ai.js": "./js/ai.js?v=c287c5ac", "./js/avatar.js": "./js/avatar.js?v=c287c5ac", "./js/body.js": "./js/body.js?v=c287c5ac", "./js/device.js": "./js/device.js?v=c287c5ac", "./js/game.js": "./js/game.js?v=c287c5ac", "./js/main.js": "./js/main.js?v=c287c5ac", "./js/net.js": "./js/net.js?v=c287c5ac", "./js/phone.js": "./js/phone.js?v=c287c5ac", "./js/physics.js": "./js/physics.js?v=c287c5ac", "./js/pose-worker.js": "./js/pose-worker.js?v=c287c5ac", "./js/pose.js": "./js/pose.js?v=c287c5ac", "./js/rules.js": "./js/rules.js?v=c287c5ac", "./js/scene.js": "./js/scene.js?v=c287c5ac", "./js/sfx.js": "./js/sfx.js?v=c287c5ac", "./vendor/mediapipe/vision_bundle.js": "./vendor/mediapipe/vision_bundle.js?v=c287c5ac", "./vendor/qrcode.js": "./vendor/qrcode.js?v=c287c5ac", "./vendor/three.min.js": "./vendor/three.min.js?v=c287c5ac"}}</script>
-<script type="module" src="js/main.js?v=c287c5ac"></script>
+<script type="importmap" id="vmap">{"imports": {"./js/ai-worker.js": "./js/ai-worker.js?v=f469af3f", "./js/ai.js": "./js/ai.js?v=f469af3f", "./js/avatar.js": "./js/avatar.js?v=f469af3f", "./js/body.js": "./js/body.js?v=f469af3f", "./js/device.js": "./js/device.js?v=f469af3f", "./js/game.js": "./js/game.js?v=f469af3f", "./js/main.js": "./js/main.js?v=f469af3f", "./js/net.js": "./js/net.js?v=f469af3f", "./js/phone.js": "./js/phone.js?v=f469af3f", "./js/physics.js": "./js/physics.js?v=f469af3f", "./js/pose-worker.js": "./js/pose-worker.js?v=f469af3f", "./js/pose.js": "./js/pose.js?v=f469af3f", "./js/records.js": "./js/records.js?v=f469af3f", "./js/rules.js": "./js/rules.js?v=f469af3f", "./js/scene.js": "./js/scene.js?v=f469af3f", "./js/sfx.js": "./js/sfx.js?v=f469af3f", "./vendor/mediapipe/vision_bundle.js": "./vendor/mediapipe/vision_bundle.js?v=f469af3f", "./vendor/qrcode.js": "./vendor/qrcode.js?v=f469af3f", "./vendor/three.min.js": "./vendor/three.min.js?v=f469af3f"}}</script>
+<script type="module" src="js/main.js?v=f469af3f"></script>
 </head>
 <body>
 <canvas id="gl"></canvas>
@@ -30,6 +30,7 @@
         <button class="mbtn" data-mode="local"><b>둘이 하기</b><small>한 화면 앞에 나란히</small></button>
         <button class="mbtn" data-mode="online"><b>온라인 대전</b><small>각자 화면 기기 + 폰</small></button>
       </div>
+      <button class="recbtn" id="recBtn">기록</button>
       <p class="note" id="menuNote"></p>
     </div>
   </section>
@@ -81,6 +82,16 @@
     <div class="msg" id="msg"></div>
     <div class="warn" id="warn" hidden></div>
     <div class="split-line" id="splitLine" hidden></div>
+  </section>
+
+  <!-- 기록 -->
+  <section id="records" class="screen" hidden>
+    <button class="back" data-back>← 메뉴</button>
+    <div class="center-card">
+      <h2>기록</h2>
+      <p class="muted">이 기기에 저장된 기록이에요</p>
+      <div id="recBody"></div>
+    </div>
   </section>
 
   <!-- 결과 -->

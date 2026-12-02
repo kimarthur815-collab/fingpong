@@ -57,6 +57,51 @@ export class Sfx {
     this._tone(t, 2500, 0.03, 0.08 + 0.22 * k);
     this._tone(t, 230, 0.035, 0.08 * k); // 탁구대 판 울림
   }
+  // 네트(그물)에 걸림: 둔탁한 '퍽'
+  net(speed) {
+    if (!this.ok) return;
+    const k = Math.min(1, speed / 8);
+    const t = this.ctx.currentTime + 0.002;
+    this._noise(t, 500, 0.8, 0.06, 0.1 + 0.35 * k);
+    this._tone(t, 180, 0.05, 0.05 + 0.1 * k, 'sine', 0.8);
+  }
+  // 바닥: 탁구대보다 낮고 길게 울림
+  floor(speed) {
+    if (!this.ok || speed < 0.5) return;
+    const k = Math.min(1, speed / 6);
+    const t = this.ctx.currentTime + 0.002;
+    this._noise(t, 1500, 1.6, 0.03, 0.08 + 0.3 * k);
+    this._tone(t, 1300, 0.05, 0.05 + 0.12 * k);
+    this._tone(t, 120, 0.06, 0.06 * k);
+  }
+  // 관중 박수: 짧은 손뼉 소리를 여러 개 흩뿌림. size 0~1
+  applause(size = 0.5) {
+    if (!this.ok) return;
+    const c = this.ctx, t0 = c.currentTime + 0.05;
+    const dur = 1.2 + 1.6 * size, n = Math.round(40 + 160 * size);
+    for (let i = 0; i < n; i++) {
+      const u = Math.random();
+      const t = t0 + u * dur;
+      const fade = Math.pow(1 - u, 1.4); // 처음에 몰렸다가 잦아듦
+      this._noise(t, 900 + Math.random() * 1600, 1.4, 0.03 + Math.random() * 0.02, (0.03 + 0.06 * size) * (0.3 + fade));
+    }
+  }
+  // 긴 랠리 때 관중 '오…': 걸러낸 잡음이 천천히 커졌다 작아짐
+  murmur() {
+    if (!this.ok) return;
+    const c = this.ctx, t = c.currentTime + 0.02;
+    for (const [f, q] of [[480, 3], [820, 4]]) {
+      const s = c.createBufferSource(), bp = c.createBiquadFilter(), g = c.createGain();
+      s.buffer = this.noise; s.loop = true;
+      bp.type = 'bandpass'; bp.frequency.setValueAtTime(f, t); bp.frequency.linearRampToValueAtTime(f * 1.25, t + 1.4); bp.Q.value = q;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.16, t + 0.5);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.6);
+      s.connect(bp).connect(g).connect(this.out);
+      s.start(t); s.stop(t + 1.7);
+    }
+  }
+  game() { this._notes([587, 784, 988], 0.12, 0.22, 0.18); }
   _notes(list, gap, len, peak) {
     if (!this.ok) return;
     const t0 = this.ctx.currentTime + 0.01;

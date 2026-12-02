@@ -393,6 +393,13 @@ export class Scene3D {
         this.scene.updateMatrixWorld(true);
         cam.position.set(-c[0], 1.3, c[2] - side * 3.6);
         cam.lookAt(-c[0], 0.95, c[2]);
+      } else if (v.replay) {
+        // 리플레이: 탁구대 옆 중계 카메라, 공을 따라 부드럽게
+        cam = this.orbitCam;
+        const s = (this.replayCam ||= { z: v.ball[2] });
+        s.z += (v.ball[2] * 0.6 - s.z) * Math.min(1, dt * 2);
+        cam.position.set(3.6, 1.7, s.z);
+        cam.lookAt(0, 0.9, s.z * 0.9);
       } else if (v.fp) {
         cam = this.cams[v.player];
         this._fpCam(v.player, v.eye, dt, w / h);
@@ -405,6 +412,7 @@ export class Scene3D {
       }
       cam.aspect = w / h;
       if (v.fp) cam.fov = fpFov(w / h);
+      else if (v.replay) cam.fov = w / h < 0.8 ? 80 : 50;
       else if (cam === this.mirrorCam) cam.fov = w / h < 0.9 ? 34 / Math.max(0.45, w / h) * 0.9 : 34; // 좁은 칸이면 팔 벌려도 다 보이게
       else cam.fov = cam === this.orbitCam ? 40 : (w / h < 0.8 ? 76 : w / h < 1.2 ? 58 : 48);
       cam.updateProjectionMatrix();
