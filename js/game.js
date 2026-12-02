@@ -5,17 +5,26 @@
 //  - 공을 친 쪽이 '타구 이벤트(시각, 친 직후 공 상태)'를 보내고, 받은 쪽은 그 시각부터 따라잡아 계산한다.
 //    → 내 쪽으로 오는 공은 내 화면에서 지연 없이 칠 수 있다.
 //  - 판정은 "다음에 쳐야 할 사람"의 화면이 한다(토스 중엔 서버). 판정 결과만 보내서 점수를 맞춘다.
-import { World, makePaddle, setPaddlePose, teleportPaddle, predict, v3, TABLE } from './physics.js';
+import { World, makePaddle, setPaddlePose, teleportPaddle, predict, v3, quat, TABLE } from './physics.js';
 import { Match, SIDE } from './rules.js';
 import { CpuPlayer, LEVELS } from './ai.js';
 import { proceduralJoints, JOINTS } from './body.js';
 
 const HL = TABLE.L / 2;
 export const HIT_ASSIST = 0.035; // 타격 보정: 라켓 판 가장자리를 3.5cm 넓혀서 판정 (임시값)
+// 도움 단계 (임시값): speed = 게임 속도(물리 시간만 느리게, 공 궤적 모양은 그대로),
+// margin = 라켓 판정 확장, magnet = 이 거리(m) 안으로 지나가는 공을 라켓 가운데로 끌어당김
+export const HELP = {
+  strong: { speed: 0.8, margin: 0.06, magnet: 0.2 },
+  weak: { speed: 0.9, margin: 0.045, magnet: 0.1 },
+  off: { speed: 1.0, margin: HIT_ASSIST, magnet: 0 },
+};
 const POINT_PAUSE = 1.8;
 
 export class Game {
-  constructor({ mode, humans, net, localIndex = 0, planner, firstServer = 0, onEvent, bestOf = 1, level = 'normal' }) {
+  constructor({ mode, humans, net, localIndex = 0, planner, firstServer = 0, onEvent, bestOf = 1, level = 'normal', help = 'strong' }) {
+    this.help = HELP[help] || HELP.strong;
+    this.speed = this.help.speed;
     this.mode = mode;
     this.net = net;
     this.humans = humans;
@@ -29,7 +38,7 @@ export class Game {
     if (mode === 'cpu') this.cpu = new CpuPlayer(1, LEVELS[level] || LEVELS.normal);
     this.level = level;
     this.pads.forEach((pd, i) => {
-      if (this.kind[i] === 'human') pd.margin = HIT_ASSIST;
+      if (this.kind[i] === 'human') pd.margin = this.help.margin;
       if (this.kind[i] === 'remote') pd.enabled = false;
     });
     this.match = new Match({ firstServer, bestOf });
@@ -92,9 +101,10 @@ export class Game {
   _say(t, dur = 0) { this.message = t; this.messageUntil = dur; }
 
   // ---------- 매 프레임 ----------
-  update(now, dt) {
+  update(now, dtReal) {
     const W = this.world;
     this.now = now;
+    const dt = dtReal * this.speed; // 게임 속 시간
     // 라켓
     for (const i of [0, 1]) {
       if (this.kind[i] === 'human') {
@@ -107,17 +117,17 @@ export class Game {
         setPaddlePose(this.pads[i], p.p, p.q, p.v, p.w);
       }
     }
-    if (this.online) this._remoteUpdate(now, dt);
+    if (this.online) this._remoteUpdate(now, dtReal);
     if (this.state === 'paused') return;
     if (this.state === 'countdown') {
-      this.timer -= dt;
+      this.timer -= dtReal;
       this._say(this.timer > 0.2 ? `${Math.ceil(this.timer - 0.2)}` : '시작!');
       if (this.timer <= 0) { this.state = 'play'; this.startRally(); }
       this._holdBall();
       return;
     }
     if (this.state === 'point') {
-      this.timer -= dt;
+      this.timer -= dtReal;
       this._sounds(W.step(dt));
       // 멋진 포인트면 득점 문구를 잠깐 보여준 뒤 슬로 리플레이
       if (this.replayWanted && this.timer < POINT_PAUSE - 1.3) this._startReplay();
@@ -126,13 +136,14 @@ export class Game {
     }
     if (this.state === 'replay') {
       const r = this.replay;
-      r.t += dt * r.speed;
+      r.t += dtReal * r.speed;
       if (r.t >= r.end) this._finishPoint();
       return;
     }
     if (this.state !== 'play') return;
     const m = this.match;
     if (m.phase === 'hold') this._serveHold(dt);
+    this._magnet(dt);
     const events = W.step(dt);
     this._sounds(events);
     let res = null;
@@ -157,6 +168,28 @@ export class Game {
     }
     if (!res && this.iJudge()) res = m.tick(dt, W.ball);
     if (res) this._result(res);
+  }
+  // 도움: 내 코트에 바운드한 뒤 라켓 근처(magnet 거리 안)로 지나갈 공을 라켓 가운데 쪽으로 살짝 휘게 함
+  _magnet(dt) {
+    const R = this.help.magnet;
+    const m = this.match, b = this.world.ball;
+    if (!R || !this.world.live || !(m.phase === 'rally' || m.phase === 'serve') || !m.bounced) return;
+    const i = m.toHit;
+    if (this.kind[i] !== 'human') return;
+    const pd = this.pads[i];
+    const rel = v3.sub(b.p, pd.p1);
+    const sp2 = v3.dot(b.v, b.v);
+    if (sp2 < 0.25) return;
+    const t = -v3.dot(rel, b.v) / sp2; // 가장 가까워지는 때(직선 가정)
+    if (t < 0.02 || t > 0.3) return;
+    const n = quat.rotate(pd.q1, [0, 0, 1]);
+    let miss = v3.add(rel, v3.mul(b.v, t));
+    miss = v3.sub(miss, v3.mul(n, v3.dot(miss, n))); // 라켓 면 위에서 빗나간 거리
+    const d = v3.len(miss);
+    if (d < 0.05 || d > R) return;
+    const fix = v3.mul(miss, -(d - 0.05) / d / t); // 남은 시간 안에 5cm 안으로 들어오게 하는 속도
+    const k = Math.min(1, (4 * dt) / t);
+    b.v = v3.add(b.v, v3.mul(fix, k));
   }
   // 포인트가 끝난 뒤: 다음 게임 / 다음 랠리 / 경기 끝
   _finishPoint() {
@@ -290,7 +323,7 @@ export class Game {
     if (send && this.online) this.net.remote.send('toss', { T: this.sharedNow(this.now), p, v });
   }
   _sendHit(e, now, W) {
-    const tLocal = now + (e.t - W.t) * 1000;
+    const tLocal = now + ((e.t - W.t) * 1000) / this.speed;
     this.net.remote.send('hit', { T: this.sharedNow(tLocal), by: e.id === 'p0' ? 0 : 1, p: e.p, v: e.vout, w: e.wout, vin: e.vin, win: e.win });
   }
 
@@ -336,7 +369,7 @@ export class Game {
   }
   // 상대가 보낸 공 상태(T 시각)에서 지금까지 계산
   _catchUp(T, p, v, w, now) {
-    const age = Math.max(0, Math.min(0.5, (now - this.sharedToLocal(T)) / 1000));
+    const age = Math.max(0, Math.min(0.5, (now - this.sharedToLocal(T)) / 1000)) * this.speed;
     const W = this.world;
     W.live = true;
     if (age < 0.002) { W.setBall(p, v, w); return []; }

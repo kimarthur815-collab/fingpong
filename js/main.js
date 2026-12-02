@@ -30,7 +30,9 @@ const app = {
 };
 window.__fingpong = { app, humans, net, tracker, scene3d }; // 테스트용
 // 경기 설정 (마지막 선택을 기억)
-app.settings = (() => { try { return { level: 'normal', bestOf: 1, ...JSON.parse(localStorage.getItem('fingpong-settings') || '{}') }; } catch (e) { return { level: 'normal', bestOf: 1 }; } })();
+app.settings = (() => { const d = { level: 'normal', bestOf: 1, help: 'strong' }; try { return { ...d, ...JSON.parse(localStorage.getItem('fingpong-settings') || '{}') }; } catch (e) { return d; } })();
+const HELP_NAME = { strong: '강', weak: '약', off: '끔' };
+const shared = () => ({ bestOf: app.settings.bestOf, help: app.settings.help }); // 온라인에서 방장이 정하는 값
 function saveSettings() { try { localStorage.setItem('fingpong-settings', JSON.stringify(app.settings)); } catch (e) { /* */ } }
 const LEVEL_KO = { easy: '쉬움', normal: '보통', hard: '어려움' };
 
@@ -126,7 +128,7 @@ $('#joinBtn').onclick = async () => {
   }
 };
 net.on('remote', (link) => {
-  if (!link.guest) link.send('settings', { bestOf: app.settings.bestOf });
+  if (!link.guest) link.send('settings', shared());
   if (link.guest) return; // 내가 들어간 경우는 joinBtn에서 처리
   if (app.screen === 'lobby') enterPrep('online', 0);
 });
@@ -138,8 +140,8 @@ net.on('remote-lost', () => {
 });
 net.on('remote-msg', (d) => {
   if (d.type === 'ready') app.remoteReady = !!d.ready;
-  else if (d.type === 'start') { if (d.bestOf) app.remoteBestOf = d.bestOf; startGame(d.firstServer || 0, d.bestOf); }
-  else if (d.type === 'settings') { app.remoteBestOf = d.bestOf; if (app.screen === 'prep') buildPrepCards(); }
+  else if (d.type === 'start') { if (d.bestOf) app.remoteBestOf = d.bestOf; if (d.help) app.remoteHelp = d.help; startGame(d.firstServer || 0, d.bestOf); }
+  else if (d.type === 'settings') { app.remoteBestOf = d.bestOf; app.remoteHelp = d.help || 'strong'; if (app.screen === 'prep') buildPrepCards(); }
   else if (app.game) app.game.onRemote(d, performance.now());
 });
 
@@ -204,8 +206,13 @@ function settingsRows() {
   const seg = (key, val, label) => `<button class="seg ${app.settings[key] === val ? 'on' : ''}" data-set="${key}" data-val="${val}">${label}</button>`;
   let h = '';
   if (app.mode === 'cpu') h += `<div class="view-row"><span class="muted">CPU 난이도</span>${seg('level', 'easy', '쉬움')}${seg('level', 'normal', '보통')}${seg('level', 'hard', '어려움')}</div>`;
-  if (app.mode === 'online' && net.remote && net.remote.guest) h += `<div class="view-row"><span class="muted">경기 길이</span><span>${app.remoteBestOf || 1}게임 <small class="muted">(방장이 정해요)</small></span></div>`;
-  else h += `<div class="view-row"><span class="muted">경기 길이</span>${seg('bestOf', 1, '1게임')}${seg('bestOf', 3, '3게임')}${seg('bestOf', 5, '5게임')}</div>`;
+  if (app.mode === 'online' && net.remote && net.remote.guest) {
+    h += `<div class="view-row"><span class="muted">경기 길이</span><span>${app.remoteBestOf || 1}게임 <small class="muted">(방장이 정해요)</small></span></div>`;
+    h += `<div class="view-row"><span class="muted">도움</span><span>${HELP_NAME[app.remoteHelp || 'strong']} <small class="muted">(방장이 정해요)</small></span></div>`;
+  } else {
+    h += `<div class="view-row"><span class="muted">경기 길이</span>${seg('bestOf', 1, '1게임')}${seg('bestOf', 3, '3게임')}${seg('bestOf', 5, '5게임')}</div>`;
+    h += `<div class="view-row" title="강: 게임 속도 0.8배 + 판정 넓게 + 라켓 20cm 안 공 끌어당김 / 약: 0.9배 + 조금 / 끔: 실제 그대로"><span class="muted">도움</span>${seg('help', 'strong', '강')}${seg('help', 'weak', '약')}${seg('help', 'off', '끔')}</div>`;
+  }
   return h;
 }
 function buildPrepCards() {
@@ -247,7 +254,7 @@ function buildPrepCards() {
       app.settings[key] = key === 'bestOf' ? +b.dataset.val : b.dataset.val;
       saveSettings();
       cols.querySelectorAll(`[data-set="${key}"]`).forEach((x) => x.classList.toggle('on', x.dataset.val === String(app.settings[key])));
-      if (key === 'bestOf' && app.mode === 'online' && net.remote) net.remote.send('settings', { bestOf: app.settings.bestOf });
+      if ((key === 'bestOf' || key === 'help') && app.mode === 'online' && net.remote) net.remote.send('settings', shared());
     };
   });
   cols.querySelectorAll('[data-view]').forEach((b) => {
@@ -299,7 +306,7 @@ function updatePrep(now) {
     if (r && app.lastRemoteReadySent !== allReady) { r.send('ready', { ready: allReady }); app.lastRemoteReadySent = allReady; }
     if (r && allReady && app.remoteReady && !r.guest && !app.starting) {
       app.starting = 1;
-      r.send('start', { firstServer: 0, bestOf: app.settings.bestOf });
+      r.send('start', { firstServer: 0, ...shared() });
       startGame(0);
     }
     $('#prepHint').textContent = allReady ? (app.remoteReady ? '시작합니다' : '상대가 준비되면 시작해요') : '폰으로 QR을 찍어 연결한 뒤, 카메라 앞에서 몸이 잘 따라 움직이는지 확인하세요';
@@ -322,10 +329,11 @@ function startGame(firstServer, bestOf) {
   app.lastRemoteReadySent = null;
   const guest = app.mode === 'online' && net.remote && net.remote.guest;
   app.bestOf = bestOf || (guest ? app.remoteBestOf || 1 : app.settings.bestOf);
+  const help = guest ? app.remoteHelp || 'strong' : app.settings.help;
   keepAwake();
   for (const i of app.local) humans[i].lockDepth();
   app.game = new Game({
-    mode: app.mode, humans, net, localIndex: app.localIndex, planner, firstServer, bestOf: app.bestOf, level: app.settings.level,
+    mode: app.mode, humans, net, localIndex: app.localIndex, planner, firstServer, bestOf: app.bestOf, level: app.settings.level, help,
     onEvent: (e) => {
       if (e.type === 'point' || e.type === 'rally') sendPhones({ type: 'score', score: e.score || app.game.match.score });
       if (e.type === 'over') {
@@ -407,7 +415,7 @@ function showOver(e) {
 $('#againBtn').onclick = () => {
   if (app.mode === 'online') {
     if (!net.remote) return toMenu();
-    net.remote.send('start', { firstServer: 0, bestOf: app.settings.bestOf });
+    net.remote.send('start', { firstServer: 0, ...shared() });
   }
   startGame(0);
 };
@@ -476,7 +484,7 @@ function frame(now) {
       if (v.paddles[i]) scene3d.setPaddle(i, v.paddles[i].p, v.paddles[i].q); else scene3d.setPaddle(i, [0, 0, 0], [0, 0, 0, 1], false);
     }
     if (rf) scene3d.setBall(rf.ball, rf.w, dt * g.replay.speed, true);
-    else scene3d.setBall(g.world.ball.p, g.world.ball.w, dt, true);
+    else scene3d.setBall(g.world.ball.p, g.world.ball.w, dt * g.speed, true);
     const viewOf = (i, rect) => (humans[i].view === 'fp'
       ? { player: i, rect, fp: true, eye: humans[i].eye() }
       : { player: i, rect, rootX: g.rootX(i) });

@@ -1,0 +1,33 @@
+// 도움 설정 검증: node tests/help.test.mjs
+import { Game, HELP } from '../js/game.js';
+import { quat, TABLE } from '../js/physics.js';
+
+let fails = 0;
+const check = (n, ok, info = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${n}  ${info}`); if (!ok) fails++; };
+const HL = TABLE.L / 2;
+// 1P 라켓을 탁구대 끝 뒤에 세워 두고, 바운드한 공이 라켓 가운데에서 off(m)만큼 옆으로 지나가게 보냄
+function run(help, off) {
+  const padP = [0, TABLE.H + 0.2, HL + 0.25];
+  const padQ = quat.fromAxisAngle([0, 1, 0], Math.PI); // 면이 -z(상대 쪽)
+  const human = { paddle: { p: padP, q: padQ, v: [0, 0, 0], w: [0, 0, 0] }, resetToss() {}, detectToss() { return null; }, ballInHand() { return null; } };
+  const g = new Game({ mode: 'local', humans: [human, human], planner: async () => null, help });
+  g.state = 'play';
+  const m = g.match;
+  m.phase = 'rally'; m.toHit = 0; m.lastHitter = 1; m.bounced = true;
+  // 라켓 면을 0.25초 뒤에 지나가도록 + 옆으로 off
+  const v = [0, 0.3, 4.5];
+  g.world.setBall([off, padP[1] - 0.3 * 0.25 + 0.5 * 9.81 * 0.0625 * 0.9, padP[2] - 4.5 * 0.25], v, [0, 0, 0]);
+  g.world.live = true;
+  let hit = false;
+  g.onEvent = (e) => { if (e.type === 'hit') hit = true; };
+  for (let k = 0; k < 40 && !hit; k++) g.update(k * 16, 0.016);
+  return hit;
+}
+check('도움 끔: 가운데로 오는 공은 맞음 (실험 확인)', run('off', 0));
+check('도움 끔: 15cm 옆 공은 안 맞음', !run('off', 0.15));
+check('도움 강: 15cm 옆 공도 맞음', run('strong', 0.15));
+check('도움 강: 30cm 옆 공은 안 맞음', !run('strong', 0.3));
+check('도움 약: 9cm 옆 공 맞음', run('weak', 0.09));
+check('게임 속도', HELP.strong.speed === 0.8 && HELP.weak.speed === 0.9 && HELP.off.speed === 1, '');
+console.log(fails ? `${fails}개 실패` : '모두 통과');
+process.exit(fails ? 1 : 0);
