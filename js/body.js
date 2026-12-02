@@ -28,6 +28,8 @@ export const TUNE = {
   camTau: 0.15, // 카메라가 손 위치를 바로잡는 시간(초). 짧을수록 카메라를 더 믿음
   accTau: 0.4, // 가속도로 얻은 이동이 카메라 몫으로 넘어가는 시간(초)
   vis: 0.3, // 이보다 확실하면 관절이 보인다고 봄 (낮을수록 후함)
+  autoSpeed: 3.2, // 카메라 없이: 캐릭터가 알아서 움직이는 최대 속도(m/s)
+  phoneTossMin: 0.4, // 카메라 없이: 폰을 이 속도(m/s) 넘게 위로 들면 토스 준비
 };
 const M = {
   nose: 0, lEar: 7, rEar: 8, lSh: 11, rSh: 12, lEl: 13, rEl: 14, lWr: 15, rWr: 16,
@@ -105,6 +107,22 @@ export class HumanPlayer {
     this.hasAccel = false;
     this.status = { body: false, bodyMsg: '카메라에 몸이 안 보여요', phone: false, calibrated: false, latency: 0, camLag: 0, poseHz: 0, phoneHz: 0 };
     this.rate = { pose: [], phone: [] };
+    // 카메라 없이: 몸은 자동으로 움직이고(autoTarget은 게임이 정함), 라켓은 폰으로만
+    this.noCam = false;
+    this.autoRoot = this.base.slice();
+    this.autoTarget = null;
+  }
+  setNoCam(on) {
+    if (this.noCam === on) return;
+    this.noCam = on;
+    this.cam = null;
+    this.armRel = null;
+    this.autoRoot = this.base.slice();
+    this.autoTarget = null;
+    this.status.body = on;
+    this.status.legs = on;
+    this.status.edge = 0;
+    if (on) this.status.bodyMsg = '카메라 없이: 캐릭터가 알아서 공 쪽으로 움직여요';
   }
   get racket() { return this.hand === 'R' ? 'r' : 'l'; }
   get freeSide() { return this.hand === 'R' ? 'l' : 'r'; }
@@ -126,6 +144,7 @@ export class HumanPlayer {
     const back = quat.rotate(sample.q, [0, 0, -1]);
     if (Math.hypot(back[0], back[1]) < 0.3) return false; // 폰이 거의 눕혀져 있음
     this._setHeading(Math.atan2(back[0], back[1]));
+    if (this.noCam) this.armRel = null; // 영점 = 라켓을 몸 앞에 세운 기본 자세
     return true;
   }
   _phoneToGame(q) {
@@ -362,24 +381,33 @@ export class HumanPlayer {
   update(now) {
     const t = now / 1000;
     const cam = this.cam;
-    if (!cam) {
-      this.joints = null;
-      return this.paddle;
-    }
-    // 몸 위치는 카메라 사이를 부드럽게 이어 줌
-    const age = clamp(t - cam.t, 0, 0.1);
-    const root = v3.add(cam.root, v3.mul([this.rootVel[0], 0, this.rootVel[2]], age));
-    const J = {};
-    for (const k of JOINTS) J[k] = v3.add(root, cam.rel[k]);
     const R = this.racket;
+    let J, pivot;
+    if (this.noCam) {
+      ({ J, pivot } = this._autoBody(t));
+    } else {
+      if (!cam) {
+        this.joints = null;
+        return this.paddle;
+      }
+      // 몸 위치는 카메라 사이를 부드럽게 이어 줌
+      const age = clamp(t - cam.t, 0, 0.1);
+      const root = v3.add(cam.root, v3.mul([this.rootVel[0], 0, this.rootVel[2]], age));
+      J = {};
+      for (const k of JOINTS) J[k] = v3.add(root, cam.rel[k]);
+      pivot = v3.lerp(J[R + 'El'], J[R + 'Sh'], TUNE.pivot);
+    }
     const sh = J[R + 'Sh'], el = J[R + 'El'];
-    const pivot = v3.lerp(el, sh, TUNE.pivot);
     // 1) 폰이 이번 프레임에 돈 만큼 팔을 바로 돌림
-    if (!this.armRel) this.armRel = v3.sub(J[R + 'Wr'], pivot);
+    if (!this.armRel) {
+      // 카메라 없으면 기본 자세: 손이 어깨 아래 앞쪽, 라켓 쪽으로 조금
+      const hs = R === 'r' ? 1 : -1;
+      this.armRel = this.noCam ? v3.add(v3.add([0, -0.45 + AV.upper * 0.5, 0], v3.mul(this.facing, 0.3)), v3.mul(this.right, 0.12 * hs)) : v3.sub(J[R + 'Wr'], pivot);
+    }
     else if (this.qPrev) this.armRel = quat.rotate(quat.mul(this.qNow, quat.conj(this.qPrev)), this.armRel);
     this.qPrev = this.qNow;
     // 2) 새 카메라 값이 오면, 그 뒤로 폰이 돈 만큼 앞당겨서 조금씩 끌어당김
-    if (this.camSeq !== this.usedCamSeq) {
+    if (cam && this.camSeq !== this.usedCamSeq) {
       const dtCam = this.lastCamT != null ? clamp(cam.t - this.lastCamT, 0.01, 0.3) : 0.033;
       this.lastCamT = cam.t;
       this.usedCamSeq = this.camSeq;
@@ -415,6 +443,24 @@ export class HumanPlayer {
     this.joints = J;
     return this.paddle;
   }
+  // 카메라 없이: 게임이 정한 목표(autoTarget)로 몸을 옮기고, 관절은 그럴듯하게 만듦
+  _autoBody(t) {
+    const dt = this.lastAutoT != null ? clamp(t - this.lastAutoT, 0, 0.1) : 0;
+    this.lastAutoT = t;
+    const tgt = this.autoTarget || this.base;
+    const d = [tgt[0] - this.autoRoot[0], 0, tgt[2] - this.autoRoot[2]];
+    const L = Math.hypot(d[0], d[2]);
+    const step = TUNE.autoSpeed * dt;
+    this.autoRoot = L > step ? v3.add(this.autoRoot, v3.mul(d, step / L)) : [tgt[0], 0, tgt[2]];
+    const R = this.racket;
+    // 회전 중심은 몸을 비틀지 않은 자세의 어깨 아래로 고정 (라켓에 따라 흔들리지 않게)
+    const neutral = { p: v3.add([this.autoRoot[0], 1.0, this.autoRoot[2]], v3.add(v3.mul(this.right, R === 'r' ? 0.3 : -0.3), v3.mul(this.facing, 0.4))), q: this.qNow };
+    const J0 = proceduralJoints({ side: this.side, body: this.autoRoot, paddle: neutral, hand: this.hand });
+    const pivot = v3.add(J0[R + 'Sh'], [0, -AV.upper * 0.5, 0]);
+    const J = proceduralJoints({ side: this.side, body: this.autoRoot, paddle: this.paddle, hand: this.hand });
+    this.status.body = true;
+    return { J, pivot };
+  }
   // 1인칭 눈 위치: 머리 중심에서 얼굴 쪽으로 조금 앞, 살짝 위
   eye() {
     const J = this.joints;
@@ -430,6 +476,7 @@ export class HumanPlayer {
   }
   // 토스 감지: 빈손이 위로 빠르게 올라가다 속도가 줄기 시작하면 그 순간 속도로 공을 놓음
   detectToss() {
+    if (this.noCam) return this._phoneToss();
     const h = this.free.hist;
     if (h.length < 3) return null;
     // 최근 3개로 기울기
@@ -454,7 +501,25 @@ export class HumanPlayer {
     }
     return null;
   }
-  resetToss() { this.free.armed = false; this.free.peak = null; }
+  // 카메라 없이 토스: 라켓 폰을 위로 툭 들어 올리면, 올린 속도가 줄기 시작할 때 공을 띄움
+  _phoneToss() {
+    const vy = (this.hasAccel ? this.vTrans : this.paddle.v)[1];
+    const thr = this.hasAccel ? TUNE.phoneTossMin : 1.2;
+    const f = this.free;
+    if (f.block) { if (vy < 0.1) f.block = false; return null; } // 한 번 띄운 뒤엔 손이 멈출 때까지 다시 안 띄움
+    if (!f.armed) {
+      if (vy > thr) { f.armed = true; f.peak = vy; }
+      return null;
+    }
+    if (vy > f.peak) { f.peak = vy; return null; }
+    if (vy < f.peak * 0.85) {
+      f.armed = false;
+      f.block = true;
+      return [0, clamp(2.0 + (f.peak - thr) * 1.5, 2.0, 3.6), 0];
+    }
+    return null;
+  }
+  resetToss() { this.free.armed = false; this.free.peak = null; this.free.block = false; }
 }
 
 // CPU(또는 카메라 없는 캐릭터)용 자세: 몸 위치와 라켓 자세로 그럴듯한 관절을 만든다

@@ -12,6 +12,7 @@ import { CpuPlayer, LEVELS } from './ai.js';
 import { proceduralJoints, JOINTS } from './body.js';
 
 const HL = TABLE.L / 2;
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 export const HIT_ASSIST = 0.035; // 타격 보정: 라켓 판 가장자리를 3.5cm 넓혀서 판정 (임시값)
 // 도움 단계 (임시값): speed = 게임 속도(물리 시간만 느리게, 공 궤적 모양은 그대로),
 // margin = 라켓 판정 확장, magnet = 이 거리(m) 안으로 지나가는 공을 라켓 가운데로 끌어당김
@@ -105,7 +106,7 @@ export class Game {
   }
   _serveMsg() {
     const s = this.match.server;
-    if (this.kind[s] === 'human') return `${s + 1}P 서브 — 공 안 든 손을 위로 올려 띄우세요`;
+    if (this.kind[s] === 'human') return this.humans[s].noCam ? `${s + 1}P 서브 — 폰을 위로 툭 들어 공을 띄우세요` : `${s + 1}P 서브 — 공 안 든 손을 위로 올려 띄우세요`;
     if (this.kind[s] === 'cpu') return 'CPU 서브';
     return '상대 서브';
   }
@@ -130,6 +131,7 @@ export class Game {
       }
     }
     if (this.online) this._remoteUpdate(now, dtReal);
+    this._autoMove();
     if (this.state === 'paused') return;
     if (this.state === 'countdown') {
       this.timer -= dtReal;
@@ -458,6 +460,49 @@ export class Game {
     teleportPaddle(this.pads[ri], this.remoteView.paddle.p, this.remoteView.paddle.q);
   }
 
+  // ---------- 카메라 없이: 캐릭터 자동 이동 ----------
+  // 내게 오는 공이면 (내 코트 바운드 뒤) 가장 높이 뜬 곳에서 포핸드/백핸드로 치기 좋게 서고, 아니면 제자리로
+  _autoMove() {
+    const W = this.world, m = this.match;
+    for (const i of [0, 1]) {
+      const h = this.humans[i];
+      if (this.kind[i] !== 'human' || !h || !h.noCam) continue;
+      const side = SIDE[i], hs = h.hand === 'R' ? 1 : -1;
+      // 라켓이 몸 기준 어디 있는지 (천천히 따라감): 포핸드든 백핸드든 지금 든 라켓을 공에 갖다 댐
+      const off = [h.paddle.p[0] - h.autoRoot[0], 0, h.paddle.p[2] - h.autoRoot[2]];
+      const k = 1 - Math.exp(-(1 / 60) / 0.25);
+      h.autoOff = h.autoOff ? v3.add(h.autoOff, v3.mul(v3.sub(off, h.autoOff), k)) : off;
+      let tgt = [-0.15 * hs * side, 0, side * (HL + 0.7)];
+      const incoming = this.state === 'play' && W.live && m.toHit === i && (m.phase === 'rally' || m.phase === 'serve');
+      if (incoming) {
+        if (!this._autoPlan || this._autoPlan.ver !== this.rallyHits + ':' + m.bounced) {
+          const r = predict(W.ball, 1.5, { dt: 0.01, stopOnFloor: true });
+          let t0 = 0, ok = true;
+          if (!m.bounced) {
+            const b = r.events.find((e) => e.type === 'table' && e.top);
+            ok = !!b && b.side === side;
+            t0 = b ? b.t : 0;
+          }
+          // 공이 지금 라켓 높이를 지나는 곳 (못 닿으면 가장 높이 뜬 곳)
+          const py = h.paddle.p[1];
+          let best = null;
+          if (ok) for (const smp of r.samples) {
+            const zz = smp.p[2] * side;
+            if (smp.t <= t0 || zz < HL - 0.35 || zz > HL + 1.1 || smp.p[1] < TABLE.H + 0.08) continue;
+            if (!best || Math.abs(smp.p[1] - py) < Math.abs(best.p[1] - py) - 0.01) best = smp;
+          }
+          this._autoPlan = { ver: this.rallyHits + ':' + m.bounced, P: best && best.p };
+        }
+        const P = this._autoPlan.P;
+        if (P) {
+          const o = h.autoOff;
+          tgt = [clamp(P[0] - o[0], -1.6, 1.6), 0, side * clamp((P[2] - o[2]) * side, HL + 0.2, HL + 1.5)];
+        }
+      } else this._autoPlan = null;
+      h.autoTarget = tgt;
+    }
+  }
+
   // ---------- 능력 탁구 ----------
   // 라켓 판정 크기: 거대 2배, 작게 0.6배 (도움 판정 확장 포함해서)
   _padSizes() {
@@ -636,7 +681,7 @@ export class Game {
     return out;
   }
   rootX(i) {
-    if (this.kind[i] === 'human') return this.humans[i].cam ? this.humans[i].cam.root[0] : 0;
+    if (this.kind[i] === 'human') return this.humans[i].noCam ? this.humans[i].autoRoot[0] : this.humans[i].cam ? this.humans[i].cam.root[0] : 0;
     if (this.kind[i] === 'cpu') return this.cpu.body[0];
     return this.remoteView ? this.remoteView.joints.hip[0] : 0;
   }

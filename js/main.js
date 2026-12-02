@@ -31,7 +31,7 @@ const app = {
 };
 window.__fingpong = { app, humans, net, tracker, scene3d }; // 테스트용
 // 경기 설정 (마지막 선택을 기억)
-app.settings = (() => { const d = { level: 'normal', bestOf: 1, help: 'strong', ability: false }; try { return { ...d, ...JSON.parse(localStorage.getItem('fingpong-settings') || '{}') }; } catch (e) { return d; } })();
+app.settings = (() => { const d = { level: 'normal', bestOf: 1, help: 'strong', ability: false, noCam: false }; try { return { ...d, ...JSON.parse(localStorage.getItem('fingpong-settings') || '{}') }; } catch (e) { return d; } })();
 const HELP_NAME = { strong: '강', weak: '약', off: '끔' };
 const shared = () => ({ bestOf: app.settings.bestOf, help: app.settings.help, ability: app.settings.ability }); // 온라인에서 방장이 정하는 값
 function saveSettings() { try { localStorage.setItem('fingpong-settings', JSON.stringify(app.settings)); } catch (e) { /* */ } }
@@ -195,17 +195,32 @@ async function enterPrep(mode, localIndex) {
   $('#remoteState').hidden = mode !== 'online';
   sendPhones({ type: 'screen', screen: 'check' });
   app.netReady.then(() => { if (app.screen === 'prep') buildPrepCards(); });
+  applyCamMode();
+}
+// 카메라 쓰기 / 없이 하기. 카메라가 안 켜지면 저절로 '없이 하기'
+const noCamNow = () => !!(app.settings.noCam || app.camFailed);
+function applyCamMode() {
+  const off = noCamNow();
+  for (const i of app.local) humans[i].setNoCam(off);
+  if (off) {
+    $('#camMsg').textContent = app.camFailed ? `카메라를 쓸 수 없어서 카메라 없이 해요 (${app.camFailed}). 캐릭터가 알아서 움직이고, 폰을 위로 툭 들면 서브 토스예요` : '카메라 없이 해요. 캐릭터가 알아서 공 쪽으로 움직이고, 폰을 위로 툭 들면 서브 토스예요';
+    return;
+  }
+  startCam();
+}
+async function startCam() {
   try {
     $('#camMsg').textContent = '카메라를 켜는 중…';
     await tracker.startCamera();
     $('#camMsg').textContent = '자세 인식 모델을 불러오는 중… (처음엔 10초쯤 걸려요)';
     if (!tracker.ok) await tracker.loadModel();
-    await tracker.setNumPoses(mode === 'local' ? 2 : 1);
-    $('#camMsg').textContent = '';
+    await tracker.setNumPoses(app.mode === 'local' ? 2 : 1);
+    if (!noCamNow()) $('#camMsg').textContent = '';
     app.camError = null;
   } catch (e) {
     app.camError = e;
-    $('#camMsg').textContent = e && e.name === 'NotAllowedError' ? '카메라 권한이 필요해요. 주소창의 카메라 아이콘에서 허용해 주세요' : `카메라를 켤 수 없어요 (${e && e.name || e})`;
+    app.camFailed = e && e.name === 'NotAllowedError' ? '카메라 권한 없음' : '카메라를 켤 수 없음';
+    if (app.screen === 'prep') { applyCamMode(); document.querySelectorAll('[data-set="noCam"]').forEach((x) => x.classList.toggle('on', x.dataset.val === 'true')); }
   }
 }
 
@@ -216,8 +231,10 @@ function qrImg(url) {
   return q.createDataURL(5, 2);
 }
 function settingsRows() {
-  const seg = (key, val, label) => `<button class="seg ${app.settings[key] === val ? 'on' : ''}" data-set="${key}" data-val="${val}">${label}</button>`;
+  const cur = (key) => (key === 'noCam' ? noCamNow() : app.settings[key]); // 카메라가 안 켜져서 저절로 바뀐 것도 보이게
+  const seg = (key, val, label) => `<button class="seg ${cur(key) === val ? 'on' : ''}" data-set="${key}" data-val="${val}">${label}</button>`;
   let h = '';
+  h += `<div class="view-row" title="카메라 없이: 캐릭터가 알아서 공 쪽으로 움직이고, 폰을 위로 툭 들면 서브 토스"><span class="muted">카메라</span>${seg('noCam', false, '켜기')}${seg('noCam', true, '없이 하기')}</div>`;
   if (app.mode === 'cpu') h += `<div class="view-row"><span class="muted">CPU 난이도</span>${seg('level', 'easy', '쉬움')}${seg('level', 'normal', '보통')}${seg('level', 'hard', '어려움')}</div>`;
   if (app.mode === 'online' && net.remote && net.remote.guest) {
     h += `<div class="view-row"><span class="muted">경기 길이</span><span>${app.remoteBestOf || 1}게임 <small class="muted">(방장이 정해요)</small></span></div>`;
@@ -266,10 +283,11 @@ function buildPrepCards() {
   cols.querySelectorAll('[data-set]').forEach((b) => {
     b.onclick = () => {
       const key = b.dataset.set;
-      app.settings[key] = key === 'bestOf' ? +b.dataset.val : key === 'ability' ? b.dataset.val === 'true' : b.dataset.val;
+      app.settings[key] = key === 'bestOf' ? +b.dataset.val : key === 'ability' || key === 'noCam' ? b.dataset.val === 'true' : b.dataset.val;
       saveSettings();
       cols.querySelectorAll(`[data-set="${key}"]`).forEach((x) => x.classList.toggle('on', x.dataset.val === String(app.settings[key])));
       if (key === 'ability') syncMenuTabs();
+      if (key === 'noCam') { app.camFailed = false; applyCamMode(); cols.querySelectorAll('[data-set="noCam"]').forEach((x) => x.classList.toggle('on', x.dataset.val === String(noCamNow()))); }
       if ((key === 'bestOf' || key === 'help' || key === 'ability') && app.mode === 'online' && net.remote) net.remote.send('settings', shared());
     };
   });
@@ -300,7 +318,7 @@ function updatePrep(now) {
     const lat = Math.round(link.clock.rtt / 2);
     const sensorOk = h.status.phone;
     setCheck(i, 'phone', sensorOk, sensorOk ? `폰 연결됨 <small>지연 약 ${lat}ms</small>` : '폰 연결됨 <small>센서 값을 기다리는 중</small>');
-    setCheck(i, 'body', h.status.body, `몸 인식 <small>${h.cam ? h.status.bodyMsg : '카메라에 들어와 주세요'}</small>`);
+    setCheck(i, 'body', h.status.body, `몸 인식 <small>${h.cam || h.noCam ? h.status.bodyMsg : '카메라에 들어와 주세요'}</small>`);
     setCheck(i, 'calib', h.status.calibrated && sensorOk, h.status.calibrated ? '라켓 영점 <small>맞춤</small>' : "라켓 영점 <small>폰을 세우고 '영점 맞추기'</small>");
     setCheck(i, 'hand', true, `라켓 손 <small>${h.hand === 'R' ? '오른손' : '왼손'} (폰에서 바꾸기)</small>`);
     setCheck(i, 'ready', !!h.readyFlag, h.readyFlag ? '준비 완료' : '준비 완료 <small>폰에서 누르기</small>');
@@ -312,8 +330,8 @@ function updatePrep(now) {
       perf.dataset.t = now;
       const st = h.status;
       const camMs = Math.round(st.camLag * 1000);
-      perf.innerHTML = `카메라 ${st.poseHz}회/초 · 지연 ${camMs}ms &nbsp;|&nbsp; 폰 ${st.phoneHz}회/초 · 지연 ${lat}ms &nbsp;|&nbsp; 화면 ${Math.round(app.fps || 0)}fps`
-        + (st.poseHz && st.poseHz < 12 ? '<br>카메라 인식이 느려요. 라켓은 폰으로 바로 움직이니 괜찮지만, 몸 이동은 조금 늦을 수 있어요' : '');
+      perf.innerHTML = `${h.noCam ? '카메라 없이' : `카메라 ${st.poseHz}회/초 · 지연 ${camMs}ms`} &nbsp;|&nbsp; 폰 ${st.phoneHz}회/초 · 지연 ${lat}ms &nbsp;|&nbsp; 화면 ${Math.round(app.fps || 0)}fps`
+        + (!h.noCam && st.poseHz && st.poseHz < 12 ? '<br>카메라 인식이 느려요. 라켓은 폰으로 바로 움직이니 괜찮지만, 몸 이동은 조금 늦을 수 있어요' : '');
     }
   }
   if (app.mode === 'online') {
@@ -332,6 +350,7 @@ function updatePrep(now) {
   }
   // 카메라 미리보기
   const ctx = $('#camView').getContext('2d');
+  if (noCamNow()) { ctx.fillStyle = '#111'; ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height); return; }
   drawPreview(ctx, tracker, app.local.map((i) => PLAYER_COLORS[i].css).concat(['#fff']), app.mode === 'local' ? 2 : 1);
 }
 
@@ -506,7 +525,7 @@ function frame(now) {
   last = now;
   app.fps = app.fps ? app.fps * 0.95 + (1 / dt) * 0.05 : 1 / dt;
   // 카메라 자세
-  if (tracker.ok && (app.screen === 'prep' || app.screen === 'hud' || app.screen === 'over')) {
+  if (tracker.ok && !noCamNow() && (app.screen === 'prep' || app.screen === 'hud' || app.screen === 'over')) {
     const r = tracker.update();
     if (r) {
       const asg = assign(r.poses, app.local.length);

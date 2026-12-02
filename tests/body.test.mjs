@@ -221,5 +221,38 @@ function accRun({ dur, accAt, wAt, cam = true }) {
   const d = hip0 - h.cam.root[1];
   check('상체 숙이기는 앉기 아님', Math.abs(d) < 0.08, `엉덩이 ${f(d)}m 변화`);
 }
+// 10) 카메라 없이: 목표로 자동 이동, 폰 회전으로 라켓, 폰을 위로 툭 들면 토스
+{
+  const h = new HumanPlayer(0);
+  h.setNoCam(true);
+  const q0 = eulerToQuat(0, 90, 0);
+  const link = { sample: null, open: true, queue: [], clock: { rtt: 4, samples: [] } };
+  const net = { sampleTime: (l, x = l.sample) => x.t };
+  const step = (ms, q, a = [0, 0, 0]) => { const smp = { t: ms, q, w: [0, 0, 0], a, recv: ms }; link.sample = smp; link.queue.push(smp); h.updatePhone(ms, link, net); return h.update(ms); };
+  step(0, q0); h.calibrate({ q: q0 });
+  check('카메라 없이도 몸 인식 통과', h.status.body && !!h.joints);
+  const x0 = h.autoRoot[0];
+  h.autoTarget = [x0 + 1, 0, h.autoRoot[2]];
+  let ms = 16;
+  for (let k = 0; k < 15; k++, ms += 16) step(ms, q0);
+  const moved = h.autoRoot[0] - x0;
+  check('자동 이동 (최대 3.2m/s)', moved > 0.6 && moved < 0.8, `0.24초에 ${f(moved)}m`);
+  h.autoTarget = h.autoRoot.slice();
+  step((ms += 16), q0);
+  const p0 = h.paddle.p.slice();
+  step((ms += 16), eulerToQuat(35, 90, 0));
+  check('카메라 없이 폰 회전 → 라켓', v3.len(v3.sub(h.paddle.p, p0)) > 0.1, `${f(v3.len(v3.sub(h.paddle.p, p0)))}m`);
+  step((ms += 16), q0);
+  let toss = null;
+  for (let k = 0; k < 30 && !toss; k++, ms += 16) {
+    const ay = k < 6 ? 12 : k < 12 ? -12 : 0;
+    step(ms, q0, [0, ay, 0]);
+    toss = h.detectToss();
+  }
+  check('폰을 위로 툭 → 토스', toss && toss[1] >= 2 && toss[1] <= 3.6, toss ? `위로 ${f(toss[1])}m/s` : '안 됨');
+  let still = null;
+  for (let k = 0; k < 30; k++, ms += 16) { step(ms, q0); still = still || h.detectToss(); }
+  check('가만히 있으면 토스 안 함', !still);
+}
 console.log(fails ? `${fails}개 실패` : '모두 통과');
 process.exit(fails ? 1 : 0);
