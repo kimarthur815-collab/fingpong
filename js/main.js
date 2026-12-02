@@ -231,6 +231,7 @@ function buildPrepCards() {
           <li data-k="hand">라켓 손</li>
           <li data-k="ready">준비 완료 <small>폰에서 누르기</small></li>
         </ul>
+        <p class="perf muted" id="perf${i}" hidden></p>
         <p class="tip" id="tip${i}" hidden>폰을 휘둘러 보세요. 캐릭터가 똑같이 따라 하면 잘 된 거예요.</p>
         ${i === app.local[0] ? settingsRows() : ''}
         <div class="view-row"><span class="muted">경기 시점</span>
@@ -281,6 +282,16 @@ function updatePrep(now) {
     setCheck(i, 'hand', true, `라켓 손 <small>${h.hand === 'R' ? '오른손' : '왼손'} (폰에서 바꾸기)</small>`);
     setCheck(i, 'ready', !!h.readyFlag, h.readyFlag ? '준비 완료' : '준비 완료 <small>폰에서 누르기</small>');
     if (!(sensorOk && h.status.body && h.status.calibrated && h.readyFlag)) allReady = false;
+    // 반응 속도 숫자 (0.5초마다)
+    const perf = document.getElementById(`perf${i}`);
+    perf.hidden = false;
+    if (!perf.dataset.t || now - perf.dataset.t > 500) {
+      perf.dataset.t = now;
+      const st = h.status;
+      const camMs = Math.round(st.camLag * 1000);
+      perf.innerHTML = `카메라 ${st.poseHz}회/초 · 지연 ${camMs}ms &nbsp;|&nbsp; 폰 ${st.phoneHz}회/초 · 지연 ${lat}ms &nbsp;|&nbsp; 화면 ${Math.round(app.fps || 0)}fps`
+        + (st.poseHz && st.poseHz < 12 ? '<br>카메라 인식이 느려요. 라켓은 폰으로 바로 움직이니 괜찮지만, 몸 이동은 조금 늦을 수 있어요' : '');
+    }
   }
   if (app.mode === 'online') {
     const r = net.remote;
@@ -419,6 +430,7 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.12, Math.max(0.001, (now - last) / 1000)); // 온라인 동기화를 위해 실제 시간과 맞춤 (탭 전환 같은 큰 공백만 자름)
   last = now;
+  app.fps = app.fps ? app.fps * 0.95 + (1 / dt) * 0.05 : 1 / dt;
   // 카메라 자세
   if (tracker.ok && (app.screen === 'prep' || app.screen === 'hud' || app.screen === 'over')) {
     const r = tracker.update();

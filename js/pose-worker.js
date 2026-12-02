@@ -8,7 +8,7 @@ async function create(model, numPoses) {
   const opts = (delegate) => ({
     baseOptions: { modelAssetPath: new URL(`../models/pose_landmarker_${model}.task`, import.meta.url).href, delegate },
     runningMode: 'VIDEO', numPoses,
-    minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
+    minPoseDetectionConfidence: 0.3, minPosePresenceConfidence: 0.3, minTrackingConfidence: 0.3, // 후하게
     canvas: new OffscreenCanvas(1, 1),
   });
   let next;

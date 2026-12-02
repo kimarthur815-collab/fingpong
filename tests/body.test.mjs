@@ -143,7 +143,7 @@ function accRun({ dur, accAt, wAt, cam = true }) {
 {
   // 기기 뒷면(-z) 쪽 = 상대 쪽으로 0.1초 가속, 0.1초 감속 (회전 없음)
   const r = accRun({ dur: 200, wAt: () => [0, 0, 0], accAt: (t) => (t < 0.1 ? [0, 0, -15] : t < 0.2 ? [0, 0, 15] : [0, 0, 0]) });
-  check('회전 없이 밀기 → 라켓이 앞으로', r.dp[2] < -0.07 && r.vmax[2] < -1.2, `이동 ${f(r.dp[2])}m, 최고 속도 ${f(r.vmax[2])}m/s (이론 0.15m, 1.5m/s; 새는 적분이라 조금 작음)`);
+  check('회전 없이 밀기 → 라켓이 앞으로', r.dp[2] < -0.05 && r.vmax[2] < -1.2, `이동 ${f(r.dp[2])}m, 최고 속도 ${f(r.vmax[2])}m/s (이론 0.15m, 1.5m/s; 새는 적분 + 팔 길이 한계로 작음)`);
 }
 {
   // 빠른 회전(12rad/s) + 그 회전에 맞는 큰 구심 가속도 → 직선 이동으로 착각하면 안 됨
@@ -154,6 +154,28 @@ function accRun({ dur, accAt, wAt, cam = true }) {
   // 가만히 있는 폰의 센서 치우침 0.25m/s² → 쌓이면 안 됨
   const r = accRun({ dur: 2000, wAt: () => [0, 0, 0], accAt: () => [0.25, -0.2, 0.15] });
   check('센서 치우침이 쌓이지 않음', v3.len(r.vTrans) < 0.02, `직선 속도 ${f(v3.len(r.vTrans))}m/s`);
+}
+// 7) 반응 속도: 카메라가 멈춰도 폰 회전으로 손이 바로 움직이고, 카메라가 다른 곳을 보면 곧 따라감
+{
+  const h = new HumanPlayer(0);
+  for (let k = 0; k < 10; k++) h.onPose(project(standing(), 2.5, 0), k / 30, 16 / 9);
+  const q0 = eulerToQuat(0, 90, 0);
+  h.calibrate({ q: q0 });
+  const link = { sample: null, open: true, queue: [], clock: { rtt: 4, samples: [] } };
+  const net = { sampleTime: (l, x = l.sample) => x.t };
+  const step = (ms, q) => { link.sample = { t: ms, q, w: [0, 0, 0], recv: ms }; h.updatePhone(ms, link, net); return h.update(ms); };
+  const p0 = step(400, q0).p.slice();
+  const p1 = step(416, eulerToQuat(40, 90, 0)).p; // 한 프레임 만에 40° 돌림, 카메라 새 값 없음
+  check('카메라 없이도 폰 회전 즉시 반영', v3.len(v3.sub(p1, p0)) > 0.12, `한 프레임 이동 ${f(v3.len(v3.sub(p1, p0)))}m`);
+  // 다시 원래 각도로, 이번엔 카메라가 라켓 손을 20cm 오른쪽(사람 기준)에서 봄
+  step(432, q0);
+  const before = h.paddle.p.slice();
+  const moved = standing();
+  for (const i of [14, 16, 18, 20, 22]) moved[i] = [moved[i][0] - 0.2, moved[i][1], moved[i][2]];
+  let ms = 448;
+  for (let k = 0; k < 15; k++, ms += 33) { h.onPose(project(moved, 2.5, 0), ms / 1000 - 0.1, 16 / 9); step(ms, q0); }
+  const dx = h.paddle.p[0] - before[0];
+  check('카메라 보정이 0.5초 안에 따라감', dx > 0.12, `라켓 x 변화 ${f(dx)}m (손 0.2m 이동)`);
 }
 console.log(fails ? `${fails}개 실패` : '모두 통과');
 process.exit(fails ? 1 : 0);

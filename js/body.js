@@ -1,7 +1,8 @@
 // 사람 플레이어: 카메라 자세(MediaPipe) + 폰 센서를 합쳐 캐릭터 관절과 라켓 자세를 만든다.
 //  - 라켓 각도·회전속도: 폰 (빠르고 정확)
 //  - 몸 위치·팔 위치: 카메라 (느리고 흐려질 수 있음)
-//  - 카메라 지연(약 0.1초) 동안 폰이 돈 만큼 팔을 같이 돌려서 라켓 위치를 앞당김
+//  - 라켓 손 위치는 폰 회전으로 바로 움직이고, 카메라는 그 위치를 천천히 바로잡기만 함
+//    (카메라가 느리거나 잠깐 놓쳐도 라켓은 바로 반응)
 import { v3, quat, TABLE } from './physics.js';
 import { SIDE } from './rules.js';
 import { quatFromBasis } from './ai.js';
@@ -24,6 +25,9 @@ export const TUNE = {
   accLeak: 0.5, // 가속도로 적분한 속도가 잊히는 시간(초) — 센서 오차가 쌓이지 않게
   accDead: 0.35, // 이보다 작은 가속도(m/s²)는 잡음으로 보고 무시
   accSpinOff: [3, 8], // 폰 회전이 이 범위(rad/s)로 빨라질수록 가속도를 덜 믿음 (빠른 회전 땐 자이로가 담당)
+  camTau: 0.15, // 카메라가 손 위치를 바로잡는 시간(초). 짧을수록 카메라를 더 믿음
+  accTau: 0.4, // 가속도로 얻은 이동이 카메라 몫으로 넘어가는 시간(초)
+  vis: 0.3, // 이보다 확실하면 관절이 보인다고 봄 (낮을수록 후함)
 };
 const M = {
   nose: 0, lEar: 7, rEar: 8, lSh: 11, rSh: 12, lEl: 13, rEl: 14, lWr: 15, rWr: 16,
@@ -87,10 +91,11 @@ export class HumanPlayer {
     this.base = [0, 0, this.side * (HL + 0.65)];
     this.root = this.base.slice();
     this.rootVel = [0, 0, 0];
-    this.rootF = new OneEuro(1.2, 0.6);
-    this.jointF = new OneEuro(2.0, 0.3);
-    this.wristOut = null;
-    this.wristOff = [0, 0, 0];
+    this.rootF = new OneEuro(2.0, 1.0);
+    this.jointF = new OneEuro(3.0, 0.8);
+    this.armRel = null; // 회전 중심 → 라켓 손목 (폰 회전으로 즉시 돌고, 카메라로 천천히 보정)
+    this.qPrev = null;
+    this.dAcc = [0, 0, 0]; // 가속도 센서로 얻은 짧은 직선 이동
     this.free = { hist: [], v: [0, 0, 0], p: null, armed: false, peak: null };
     this.joints = null;
     this.paddle = { p: v3.add(this.base, [0.2 * this.side, 1.0, -0.3 * this.side]), q: this.qNow.slice(), v: [0, 0, 0], w: [0, 0, 0] };
@@ -98,7 +103,8 @@ export class HumanPlayer {
     this.transHist = [];
     this.leverR = [0, 0, 0];
     this.hasAccel = false;
-    this.status = { body: false, bodyMsg: '카메라에 몸이 안 보여요', phone: false, calibrated: false, latency: 0 };
+    this.status = { body: false, bodyMsg: '카메라에 몸이 안 보여요', phone: false, calibrated: false, latency: 0, camLag: 0, poseHz: 0, phoneHz: 0 };
+    this.rate = { pose: [], phone: [] };
   }
   get racket() { return this.hand === 'R' ? 'r' : 'l'; }
   get freeSide() { return this.hand === 'R' ? 'l' : 'r'; }
@@ -149,6 +155,7 @@ export class HumanPlayer {
     const ts = net.sampleTime(link) / 1000;
     if (s.t !== this.lastSampleT) {
       this.lastSampleT = s.t;
+      this.status.phoneHz = this._hz('phone', now / 1000);
       const qg = this._phoneToGame(s.q);
       const wEarth = quat.rotate(s.q, s.w);
       this.wSample = quat.rotate(this.qM, wEarth);
@@ -163,6 +170,13 @@ export class HumanPlayer {
     this.status.latency = link.clock.rtt / 2;
   }
 
+  // 초당 횟수 (최근 1초)
+  _hz(k, t) {
+    const a = this.rate[k];
+    a.push(t);
+    while (a.length && a[0] < t - 1) a.shift();
+    return a.length;
+  }
   // 가속도 센서: 손 위치에서 잰 가속도 중 '팔 회전'으로 설명되는 부분을 빼고 남은 이동만 적분
   _integrateAccel(x, ts) {
     if (!x.a) return;
@@ -183,31 +197,43 @@ export class HumanPlayer {
     const sp = v3.len(v);
     if (sp > 3) v = v3.mul(v, 3 / sp);
     this.vTrans = v;
-    this.transHist.push({ t: ts, v, dt });
+    // 짧은 이동만 남기고 천천히 0으로 (긴 이동은 카메라 몫)
+    let d = v3.add(v3.mul(this.dAcc, Math.exp(-dt / TUNE.accTau)), v3.mul(v, dt));
+    const L = v3.len(d);
+    if (L > 0.3) d = v3.mul(d, 0.3 / L);
+    this.dAcc = d;
+    this.transHist.push({ t: ts, d });
     while (this.transHist.length > 2 && this.transHist[0].t < ts - 1.0) this.transHist.shift();
     this.hasAccel = true;
   }
-  // 카메라 프레임(tc) 이후 손이 직선으로 움직인 거리
-  _transSince(tc, now) {
-    let d = [0, 0, 0];
-    for (const h of this.transHist) if (h.t > tc) d = v3.add(d, v3.mul(h.v, h.dt));
+  _dAccAt(t) {
+    const h = this.transHist;
+    for (let k = h.length - 1; k >= 0; k--) if (h[k].t <= t) return h[k].d;
+    return [0, 0, 0];
+  }
+  _dAccNow(t) {
     const last = this.transHist[this.transHist.length - 1];
-    if (last) d = v3.add(d, v3.mul(last.v, clamp(now - last.t, 0, 0.05)));
-    const L = v3.len(d);
-    return L > 0.4 ? v3.mul(d, 0.4 / L) : d;
+    if (!last) return [0, 0, 0];
+    return v3.add(last.d, v3.mul(this.vTrans, clamp(t - last.t, 0, 0.05)));
   }
 
   // ---------- 카메라 ----------
   onPose(pose, tCam, aspect) {
     const lm = pose.lm, wl = pose.wl;
     const vis = (k) => (lm[k].visibility == null ? 1 : lm[k].visibility);
-    const need = [M.lSh, M.rSh, M.lHip, M.rHip, M.lWr, M.rWr];
-    const upperOk = need.every((k) => vis(k) > 0.5);
-    const legsOk = [M.lKn, M.rKn, M.lAn, M.rAn].every((k) => vis(k) > 0.4);
-    this.status.body = upperOk;
+    const V = TUNE.vis;
+    const shOk = vis(M.lSh) > V && vis(M.rSh) > V;
+    const hipOk = vis(M.lHip) > V && vis(M.rHip) > V;
+    const Rr = this.racket;
+    const armOk = Rr === 'r' ? vis(M.rEl) > V && vis(M.rWr) > V : vis(M.lEl) > V && vis(M.lWr) > V;
+    const legsOk = hipOk && [M.lKn, M.rKn, M.lAn, M.rAn].every((k) => vis(k) > V);
+    this.status.body = shOk;
     this.status.legs = legsOk;
-    this.status.bodyMsg = !upperOk ? '상체와 두 손이 카메라에 보이게 서 주세요' : !legsOk ? '조금 뒤로 가면 다리까지 보여요' : '몸 전체가 잘 보여요';
-    if (!upperOk) return;
+    this.status.bodyMsg = !shOk ? '어깨가 카메라에 보이게 서 주세요' : !armOk ? '라켓 손이 안 보여요 (폰만으로 움직여요)' : !hipOk ? '허리까지 보이면 더 정확해요' : !legsOk ? '조금 뒤로 가면 다리까지 보여요' : '몸 전체가 잘 보여요';
+    if (!shOk) return;
+    const tNow = performance.now() / 1000;
+    this.status.poseHz = this._hz('pose', tNow);
+    this.status.camLag = this.status.camLag ? this.status.camLag * 0.7 + (tNow - tCam) * 0.3 : tNow - tCam;
     const G = (k) => {
       const p = wl[k];
       return [this.right[0] * -p.x + this.facing[0] * -p.z, -p.y, this.right[2] * -p.x + this.facing[2] * -p.z];
@@ -216,13 +242,19 @@ export class HumanPlayer {
     const dir = (a, b) => v3.norm(v3.sub(b, a));
     // 화면 비율로 몸 크기 → 거리 추정
     const shN = [(lm[M.lSh].x + lm[M.rSh].x) / 2, (lm[M.lSh].y + lm[M.rSh].y) / 2];
-    const hpN = [(lm[M.lHip].x + lm[M.rHip].x) / 2, (lm[M.lHip].y + lm[M.rHip].y) / 2];
-    const torsoImg = Math.hypot(shN[0] - hpN[0], (shN[1] - hpN[1]) / aspect);
-    const torsoW = v3.len(v3.sub(mid(G(M.lSh), G(M.rSh)), mid(G(M.lHip), G(M.rHip))));
-    if (torsoImg > 0.02) {
-      const s = torsoW / torsoImg;
-      this.scale = this.scale ? this.scale + 0.12 * (s - this.scale) : s;
+    // 허리가 안 보이면 마지막으로 본 어깨-허리 간격으로 허리 위치를 짐작
+    if (hipOk) this.hipFromSh = [(lm[M.lHip].x + lm[M.rHip].x) / 2 - shN[0], (lm[M.lHip].y + lm[M.rHip].y) / 2 - shN[1]];
+    const hf = this.hipFromSh || [0, 0.3];
+    const hpN = [shN[0] + hf[0], shN[1] + hf[1]];
+    if (hipOk) {
+      const torsoImg = Math.hypot(shN[0] - hpN[0], (shN[1] - hpN[1]) / aspect);
+      const torsoW = v3.len(v3.sub(mid(G(M.lSh), G(M.rSh)), mid(G(M.lHip), G(M.rHip))));
+      if (torsoImg > 0.02) {
+        const s = torsoW / torsoImg;
+        this.scale = this.scale ? this.scale + 0.12 * (s - this.scale) : s;
+      }
     }
+    if (!this.scale) this.scale = 1.6;
     const depth = this.scale / (2 * Math.tan(TUNE.hfov / 2));
     if (this.depthCalib === null) this.depthCalib = depth;
     this.depthNow = depth;
@@ -234,12 +266,14 @@ export class HumanPlayer {
 
     // 마네킹 비율로 다시 조립 (엉덩이 중심 = 원점)
     const g = {};
-    const hipL = G(M.lHip), hipR = G(M.rHip);
-    const hipC = mid(hipL, hipR);
     const shC = mid(G(M.lSh), G(M.rSh));
+    const shLine = dir(G(M.lSh), G(M.rSh));
+    // 허리가 안 보이면 어깨 아래로 곧게 섰다고 봄
+    const hipL = hipOk ? G(M.lHip) : v3.add(shC, v3.add([0, -AV.torso, 0], v3.mul(shLine, -AV.hipHalf)));
+    const hipR = hipOk ? G(M.rHip) : v3.add(shC, v3.add([0, -AV.torso, 0], v3.mul(shLine, AV.hipHalf)));
+    const hipC = mid(hipL, hipR);
     const hipLine = dir(hipL, hipR);
     const spine = dir(hipC, shC);
-    const shLine = dir(G(M.lSh), G(M.rSh));
     g.hip = [0, 0, 0];
     g.lHip = v3.mul(hipLine, -AV.hipHalf);
     g.rHip = v3.mul(hipLine, AV.hipHalf);
@@ -269,6 +303,8 @@ export class HumanPlayer {
         g[s + 'Toe'] = v3.add(g[s + 'An'], v3.add(v3.mul(this.facing, AV.foot), [0, -0.05, 0]));
       }
     }
+    // 라켓 손 측정값 (거르지 않은 원본, 회전 중심 기준)
+    const meas = armOk ? v3.sub(g[Rr + 'Wr'], v3.lerp(g[Rr + 'El'], g[Rr + 'Sh'], TUNE.pivot)) : null;
     const minAnkle = Math.min(g.lAn[1], g.rAn[1]);
     const hipY = clamp(AV.ankleH - minAnkle, 0.55, 1.02);
     // 프레임 저장
@@ -281,7 +317,6 @@ export class HumanPlayer {
     const rootS = this.rootF.filter([rootT[0], hipY, rootT[2]], dt);
     this.rootVel = v3.lerp(this.rootVel, v3.mul(v3.sub(rootS, rootPrev), 1 / dt), 0.35);
     // 라켓 팔 회전 중심(팔꿈치~어깨)의 속도: 밀어내기처럼 회전 없는 움직임도 라켓 속도에 넣기 위해
-    const Rr = this.racket;
     const pivotW = v3.add(rootS, v3.lerp(rel[Rr + 'El'], rel[Rr + 'Sh'], TUNE.pivot));
     if (this.cam && this.cam.pivot) {
       let pv = v3.mul(v3.sub(pivotW, this.cam.pivot), 1 / dt);
@@ -289,12 +324,14 @@ export class HumanPlayer {
       if (sp > 4) pv = v3.mul(pv, 4 / sp); // 인식이 튈 때 과한 속도 방지
       this.pivotVel = v3.lerp(this.pivotVel || [0, 0, 0], pv, 0.4);
     }
-    this.cam = { t: tCam, rel, root: rootS, pivot: pivotW };
+    this.cam = { t: tCam, rel, root: rootS, pivot: pivotW, meas };
     this.camSeq++;
     // 빈손(토스) 속도: 마네킹 비율로 바꾸기 전, 실제 손목 위치(엉덩이 기준, m)로 잼
-    const fh = G(this.freeSide === 'l' ? M.lWr : M.rWr);
-    this.free.hist.push({ t: tCam, p: v3.sub(fh, hipC) });
-    while (this.free.hist.length > 5) this.free.hist.shift();
+    const fw = this.freeSide === 'l' ? M.lWr : M.rWr;
+    if (vis(fw) > V) {
+      this.free.hist.push({ t: tCam, p: v3.sub(G(fw), hipC) });
+      while (this.free.hist.length > 5) this.free.hist.shift();
+    }
   }
   // 깊이 영점(준비 완료 때 현재 위치를 기준으로)
   lockDepth() { if (this.depthNow) this.depthCalib = this.depthNow; }
@@ -313,27 +350,35 @@ export class HumanPlayer {
     const J = {};
     for (const k of JOINTS) J[k] = v3.add(root, cam.rel[k]);
     const R = this.racket;
-    const sh = J[R + 'Sh'], el = J[R + 'El'], wrCam = J[R + 'Wr'];
+    const sh = J[R + 'Sh'], el = J[R + 'El'];
     const pivot = v3.lerp(el, sh, TUNE.pivot);
-    // 카메라 프레임 이후 폰이 돈 만큼 팔을 같이 돌림
-    const dq = quat.mul(this.qNow, quat.conj(this._qAt(cam.t)));
-    let wrist = v3.add(pivot, quat.rotate(dq, v3.sub(wrCam, pivot)));
-    // 카메라가 아직 못 본 직선 이동(밀기·블록)은 가속도 센서로 더함
-    if (this.hasAccel) wrist = v3.add(wrist, this._transSince(cam.t, t));
+    // 1) 폰이 이번 프레임에 돈 만큼 팔을 바로 돌림
+    if (!this.armRel) this.armRel = v3.sub(J[R + 'Wr'], pivot);
+    else if (this.qPrev) this.armRel = quat.rotate(quat.mul(this.qNow, quat.conj(this.qPrev)), this.armRel);
+    this.qPrev = this.qNow;
+    // 2) 새 카메라 값이 오면, 그 뒤로 폰이 돈 만큼 앞당겨서 조금씩 끌어당김
+    if (this.camSeq !== this.usedCamSeq) {
+      const dtCam = this.lastCamT != null ? clamp(cam.t - this.lastCamT, 0.01, 0.3) : 0.033;
+      this.lastCamT = cam.t;
+      this.usedCamSeq = this.camSeq;
+      if (cam.meas) {
+        const dq = quat.mul(this.qNow, quat.conj(this._qAt(cam.t)));
+        const mNow = quat.rotate(dq, cam.meas);
+        const err = v3.sub(v3.sub(mNow, this._dAccAt(cam.t)), this.armRel);
+        const k = 1 - Math.exp(-dtCam / TUNE.camTau);
+        this.armRel = v3.add(this.armRel, v3.mul(err, k));
+      }
+    }
+    const maxL = AV.upper * (1 - TUNE.pivot) + AV.fore;
+    const L = v3.len(this.armRel);
+    if (L > maxL) this.armRel = v3.mul(this.armRel, maxL / L);
+    else if (L < 0.12) this.armRel = v3.mul(this.armRel, 0.12 / Math.max(L, 1e-4));
+    let wrist = v3.add(pivot, this.armRel);
+    // 3) 가속도 센서로 얻은 짧은 직선 이동(밀기·블록)
+    if (this.hasAccel) wrist = v3.add(wrist, this._dAccNow(t));
     const reach = AV.upper + AV.fore;
     const ds = v3.sub(wrist, sh);
     if (v3.len(ds) > reach) wrist = v3.add(sh, v3.mul(ds, reach / v3.len(ds)));
-    // 새 카메라 프레임이 오면 튀지 않게 이어 붙임
-    if (this.camSeq !== this.usedCamSeq) {
-      if (this.wristOut) this.wristOff = v3.add(this.wristOff, v3.sub(this.wristOut, v3.add(wrist, this.wristOff)));
-      if (v3.len(this.wristOff) > 0.35) this.wristOff = [0, 0, 0];
-      this.usedCamSeq = this.camSeq;
-    }
-    const dtF = this.lastT ? clamp(t - this.lastT, 0, 0.1) : 0.016;
-    this.lastT = t;
-    this.wristOff = v3.mul(this.wristOff, Math.exp(-dtF / 0.06));
-    wrist = v3.add(wrist, this.wristOff);
-    this.wristOut = wrist;
     this.leverR = v3.sub(wrist, pivot);
     const p = v3.add(wrist, quat.rotate(this.qNow, [0, AV.grip, 0]));
     // 라켓 속도 = 팔 회전(자이로) + 직선 이동(가속도 센서, 없으면 카메라)

@@ -59,7 +59,7 @@ export class PoseTracker {
     const opts = (delegate) => ({
       baseOptions: { modelAssetPath: new URL(`../models/pose_landmarker_${model}.task`, import.meta.url).href, delegate },
       runningMode: 'VIDEO', numPoses: this.numPoses,
-      minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
+      minPoseDetectionConfidence: 0.3, minPosePresenceConfidence: 0.3, minTrackingConfidence: 0.3, // 후하게
     });
     let lm;
     try { lm = await PoseLandmarker.createFromOptions(fs, opts('GPU')); } catch (e) { lm = await PoseLandmarker.createFromOptions(fs, opts('CPU')); }
@@ -187,14 +187,14 @@ export function drawPreview(ctx, tracker, colors, lanes) {
       ctx.fillStyle = colors[k];
       ctx.lineWidth = 5;
       for (const [a, b] of BONES) {
-        if ((p.lm[a].visibility ?? 1) < 0.4 || (p.lm[b].visibility ?? 1) < 0.4) continue;
+        if ((p.lm[a].visibility ?? 1) < 0.3 || (p.lm[b].visibility ?? 1) < 0.3) continue;
         ctx.beginPath();
         ctx.moveTo(p.lm[a].x * c.width, p.lm[a].y * c.height);
         ctx.lineTo(p.lm[b].x * c.width, p.lm[b].y * c.height);
         ctx.stroke();
       }
       for (const k2 of [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28]) {
-        if ((p.lm[k2].visibility ?? 1) < 0.4) continue;
+        if ((p.lm[k2].visibility ?? 1) < 0.3) continue;
         ctx.beginPath();
         ctx.arc(p.lm[k2].x * c.width, p.lm[k2].y * c.height, 6, 0, Math.PI * 2);
         ctx.fill();
