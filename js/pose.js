@@ -24,11 +24,17 @@ export class PoseTracker {
     if (this.stream) return;
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
-      // 폰이 화면일 땐 앞 카메라를 낮은 해상도로 (인식은 256px로 줄여서 하므로 정확도 차이 거의 없음)
+      // 폰이 화면일 땐 앞 카메라를 낮은 해상도로 (인식은 256px로 줄여서 하므로 정확도 차이 거의 없음). 4:3 = 폰 카메라 센서 전체(가장 넓음)
       video: PHONE_DISPLAY
         ? { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }
         : { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
     });
+    // 가능한 가장 넓게: 줌 최소 (지원하는 기기만)
+    try {
+      const track = this.stream.getVideoTracks()[0];
+      const cap = track.getCapabilities ? track.getCapabilities() : {};
+      if (cap.zoom && cap.zoom.min != null) await track.applyConstraints({ advanced: [{ zoom: cap.zoom.min }] });
+    } catch (e) { /* 지원 안 함 */ }
     this.video.srcObject = this.stream;
     await this.video.play();
     if ('requestVideoFrameCallback' in this.video) {

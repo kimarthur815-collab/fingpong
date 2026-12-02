@@ -11,10 +11,10 @@
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ccircle cx=%2212%22 cy=%2212%22 r=%2210%22 fill=%22%23e5483b%22/%3E%3Crect x=%2219%22 y=%2219%22 width=%225%22 height=%2211%22 rx=%222%22 transform=%22rotate(-45 21 24)%22 fill=%22%23c9a06a%22/%3E%3Ccircle cx=%2226%22 cy=%227%22 r=%223%22 fill=%22%23fff%22/%3E%3C/svg%3E">
 <title>FINGPONG</title>
-<link rel="stylesheet" href="css/style.css?v=15afb692">
+<link rel="stylesheet" href="css/style.css?v=c081f0be">
 <script src="vendor/peerjs.min.js"></script>
-<script type="importmap" id="vmap">{"imports": {"./js/ai-worker.js": "./js/ai-worker.js?v=15afb692", "./js/ai.js": "./js/ai.js?v=15afb692", "./js/avatar.js": "./js/avatar.js?v=15afb692", "./js/body.js": "./js/body.js?v=15afb692", "./js/device.js": "./js/device.js?v=15afb692", "./js/game.js": "./js/game.js?v=15afb692", "./js/main.js": "./js/main.js?v=15afb692", "./js/net.js": "./js/net.js?v=15afb692", "./js/phone.js": "./js/phone.js?v=15afb692", "./js/physics.js": "./js/physics.js?v=15afb692", "./js/pose-worker.js": "./js/pose-worker.js?v=15afb692", "./js/pose.js": "./js/pose.js?v=15afb692", "./js/records.js": "./js/records.js?v=15afb692", "./js/rules.js": "./js/rules.js?v=15afb692", "./js/scene.js": "./js/scene.js?v=15afb692", "./js/sfx.js": "./js/sfx.js?v=15afb692", "./vendor/mediapipe/vision_bundle.js": "./vendor/mediapipe/vision_bundle.js?v=15afb692", "./vendor/qrcode.js": "./vendor/qrcode.js?v=15afb692", "./vendor/three.min.js": "./vendor/three.min.js?v=15afb692"}}</script>
-<script type="module" src="js/main.js?v=15afb692"></script>
+<script type="importmap" id="vmap">{"imports": {"./js/ai-worker.js": "./js/ai-worker.js?v=c081f0be", "./js/ai.js": "./js/ai.js?v=c081f0be", "./js/avatar.js": "./js/avatar.js?v=c081f0be", "./js/body.js": "./js/body.js?v=c081f0be", "./js/device.js": "./js/device.js?v=c081f0be", "./js/game.js": "./js/game.js?v=c081f0be", "./js/main.js": "./js/main.js?v=c081f0be", "./js/net.js": "./js/net.js?v=c081f0be", "./js/phone.js": "./js/phone.js?v=c081f0be", "./js/physics.js": "./js/physics.js?v=c081f0be", "./js/pose-worker.js": "./js/pose-worker.js?v=c081f0be", "./js/pose.js": "./js/pose.js?v=c081f0be", "./js/records.js": "./js/records.js?v=c081f0be", "./js/rules.js": "./js/rules.js?v=c081f0be", "./js/scene.js": "./js/scene.js?v=c081f0be", "./js/sfx.js": "./js/sfx.js?v=c081f0be", "./vendor/mediapipe/vision_bundle.js": "./vendor/mediapipe/vision_bundle.js?v=c081f0be", "./vendor/qrcode.js": "./vendor/qrcode.js?v=c081f0be", "./vendor/three.min.js": "./vendor/three.min.js?v=c081f0be"}}</script>
+<script type="module" src="js/main.js?v=c081f0be"></script>
 </head>
 <body>
 <canvas id="gl"></canvas>
@@ -81,6 +81,8 @@
     <div class="score" id="score"></div>
     <div class="msg" id="msg"></div>
     <div class="warn" id="warn" hidden></div>
+    <div class="edge-warn" id="edge0" hidden><span></span></div>
+    <div class="edge-warn" id="edge1" hidden><span></span></div>
     <div class="split-line" id="splitLine" hidden></div>
   </section>
 

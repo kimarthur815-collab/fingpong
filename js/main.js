@@ -402,6 +402,25 @@ function updateHud() {
       g.state = g.pausedFrom || 'play';
     }
   } else warn.hidden = true;
+  // 카메라 가장자리/밖 경고 (그 사람 화면 쪽에)
+  const nowS = performance.now() / 1000;
+  for (const i of [0, 1]) {
+    const el = document.getElementById(`edge${i}`);
+    const h = humans[i];
+    const mine = app.local.includes(i) && g.state !== 'replay' && g.state !== 'over';
+    const lost = mine && h.cam && nowS - (h.lastSeen || 0) > Math.max(0.5, 2.5 / Math.max(1, h.status.poseHz)); // 느린 기기는 더 기다림
+    const edge = mine && (lost ? h.lastEdge || 0 : h.status.edge);
+    const on = mine && (lost || !!edge);
+    el.hidden = !on;
+    if (!on) continue;
+    const split = app.mode === 'local';
+    el.style.left = split && i === 1 ? '50%' : '0';
+    el.style.right = split && i === 0 ? '50%' : '0';
+    // 화면 왼쪽 끝(edge -1)에 찍힘 = 사람이 자기 오른쪽으로 너무 감 → 왼쪽으로
+    const t = edge < 0 ? '← 안으로' : edge > 0 ? '안으로 →' : '카메라 안으로';
+    const sp = el.firstChild;
+    if (sp.textContent !== t) sp.textContent = t;
+  }
 }
 function showOver(e) {
   const w = e.winner;

@@ -16,7 +16,7 @@ export const AV = {
 };
 // 임시로 정한 값
 export const TUNE = {
-  ampX: 2.0, // 좌우 이동 증폭
+  ampX: 2.5, // 좌우 이동 증폭 (카메라 밖으로 덜 나가게 크게)
   ampZ: 1.5, // 앞뒤 이동 증폭
   hfov: (62 * Math.PI) / 180, // 웹캠 가로 화각 가정
   pivot: 0.5, // 스윙 회전 중심: 팔꿈치(0)~어깨(1) 사이
@@ -232,6 +232,11 @@ export class HumanPlayer {
     this.status.bodyMsg = !shOk ? '어깨가 카메라에 보이게 서 주세요' : !armOk ? '라켓 손이 안 보여요 (폰만으로 움직여요)' : !hipOk ? '허리까지 보이면 더 정확해요' : !legsOk ? '조금 뒤로 가면 다리까지 보여요' : '몸 전체가 잘 보여요';
     if (!shOk) return;
     const tNow = performance.now() / 1000;
+    this.lastSeen = tNow;
+    // 화면 가장자리 경고: 어깨가 화면 끝 6% 안에 들어오면 (화면 왼쪽 = 실제로는 사람의 오른쪽)
+    const xs = [lm[M.lSh].x, lm[M.rSh].x];
+    this.status.edge = Math.min(...xs) < 0.06 ? -1 : Math.max(...xs) > 0.94 ? 1 : 0;
+    this.lastEdge = this.status.edge;
     this.status.poseHz = this._hz('pose', tNow);
     this.status.camLag = this.status.camLag ? this.status.camLag * 0.7 + (tNow - tCam) * 0.3 : tNow - tCam;
     const G = (k) => {
