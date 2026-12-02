@@ -8,6 +8,7 @@ import { computeServe, computeReturn } from './ai.js';
 import { TABLE } from './physics.js';
 import qrcode from '../vendor/qrcode.js';
 import { PHONE_DISPLAY, autoFullscreen } from './device.js';
+import { Sfx } from './sfx.js';
 
 const $ = (s) => document.querySelector(s);
 const HL = TABLE.L / 2;
@@ -15,6 +16,9 @@ const HL = TABLE.L / 2;
 autoFullscreen(null); // 폰 화면 기기는 세로·가로 둘 다 됨
 if (PHONE_DISPLAY) document.body.classList.add('phone-display');
 const scene3d = new Scene3D($('#gl'));
+const sfx = new Sfx();
+window.addEventListener('pointerdown', () => sfx.unlock(), true);
+window.addEventListener('keydown', () => sfx.unlock(), true);
 const net = new DisplayNet();
 const tracker = new PoseTracker();
 const humans = [new HumanPlayer(0), new HumanPlayer(1)];
@@ -268,7 +272,21 @@ function startGame(firstServer) {
     mode: app.mode, humans, net, localIndex: app.localIndex, planner, firstServer,
     onEvent: (e) => {
       if (e.type === 'point' || e.type === 'rally') sendPhones({ type: 'score', score: e.score || app.game.match.score });
-      if (e.type === 'over') showOver(e);
+      if (e.type === 'over') {
+        sfx.over(app.mode !== 'online' || e.winner === app.localIndex);
+        showOver(e);
+      }
+      if (e.type === 'point' && !e.res.let && !app.game.match.over) sfx.point();
+      if (e.type === 'bounce') sfx.bounce(e.speed);
+      if (e.type === 'hit') {
+        sfx.hit(e.power);
+        scene3d.impact(e.p, e.power);
+        // 내가(이 화면의 사람) 친 공: 라켓 폰에서 소리+진동, 세게 치면 내 화면 흔들림
+        if (app.local.includes(e.who) && app.game.kind[e.who] === 'human') {
+          net.sendPhone(slotOf(e.who), { type: 'hit', power: Math.round(e.power * 10) / 10 });
+          scene3d.shake(e.who, e.power);
+        }
+      }
     },
   });
   show('hud');

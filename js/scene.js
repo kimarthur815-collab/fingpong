@@ -248,6 +248,57 @@ export class Scene3D {
     this.mirrorCam = new THREE.PerspectiveCamera(36, 1, 0.05, 50);
     this.orbitCam = new THREE.PerspectiveCamera(40, 1, 0.05, 80);
     this.ballQ = new THREE.Quaternion();
+    // 타격 이펙트: 맞은 자리에서 퍼지는 빛 (재사용 6개)
+    const tex = canvasTex(128, 128, (x, w, h) => {
+      const g = x.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+      g.addColorStop(0, 'rgba(255,255,255,1)');
+      g.addColorStop(0.18, 'rgba(255,236,200,0.9)');
+      g.addColorStop(0.45, 'rgba(255,190,120,0.25)');
+      g.addColorStop(0.62, 'rgba(255,220,180,0.55)'); // 바깥 고리
+      g.addColorStop(0.72, 'rgba(255,200,150,0)');
+      g.addColorStop(1, 'rgba(255,200,150,0)');
+      x.fillStyle = g;
+      x.fillRect(0, 0, w, h);
+    });
+    this.flashes = [];
+    for (let k = 0; k < 6; k++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending }));
+      sp.visible = false;
+      sp.renderOrder = 10;
+      this.scene.add(sp);
+      this.flashes.push({ sp, age: 1, life: 0.25, size: 0.2 });
+    }
+    this.shakes = [0, 0];
+  }
+  impact(p, power) {
+    if (!p) return;
+    const k = Math.min(1, Math.max(0.15, power / 14));
+    const f = this.flashes.reduce((a, b) => (a.age / a.life > b.age / b.life ? a : b));
+    f.sp.position.set(p[0], p[1], p[2]);
+    f.age = 0; f.life = 0.16 + 0.1 * k; f.size = 0.07 + 0.17 * k; f.k = k;
+    f.sp.visible = true;
+  }
+  // 세게 칠 때(부딪힌 속도 10m/s 이상) 그 사람 화면만 살짝 흔들림
+  shake(i, power) { this.shakes[i] = Math.max(this.shakes[i], Math.min(1, (power - 10) / 8)); }
+  _fx(dt) {
+    for (const f of this.flashes) {
+      if (!f.sp.visible) continue;
+      f.age += dt;
+      const u = f.age / f.life;
+      if (u >= 1) { f.sp.visible = false; continue; }
+      const s = f.size * (0.4 + 0.9 * Math.sqrt(u));
+      f.sp.scale.set(s, s, 1);
+      f.sp.material.opacity = (1 - u) * (0.55 + 0.45 * f.k);
+    }
+    this.shakes = this.shakes.map((a) => Math.max(0, a - dt * 4.5));
+  }
+  _applyShake(i, cam) {
+    const a = this.shakes[i];
+    if (a <= 0) return;
+    const m = 0.018 * a * a;
+    cam.position.x += (Math.random() * 2 - 1) * m;
+    cam.position.y += (Math.random() * 2 - 1) * m;
+    cam.rotation.z += (Math.random() * 2 - 1) * 0.012 * a * a;
   }
   // 느린 기기면 화질을 단계적으로 낮춤 (해상도 → 그림자)
   adapt(dt) {
@@ -318,6 +369,7 @@ export class Scene3D {
     cam.lookAt(s.p[0] + dx, s.p[1] - Math.tan(pitch) * hd, s.p[2] + dz);
   }
   render(views, dt) {
+    this._fx(dt);
     const [W, H] = this.resize();
     const r = this.renderer;
     for (const v of views) {
@@ -344,10 +396,12 @@ export class Scene3D {
       } else if (v.fp) {
         cam = this.cams[v.player];
         this._fpCam(v.player, v.eye, dt, w / h);
+        this._applyShake(v.player, cam);
         this.avatars[v.player].parts.head.visible = false; // 내 머리만 숨김
       } else {
         cam = this.cams[v.player];
         this._followCam(v.player, v.rootX || 0, dt);
+        this._applyShake(v.player, cam);
       }
       cam.aspect = w / h;
       if (v.fp) cam.fov = fpFov(w / h);

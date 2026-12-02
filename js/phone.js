@@ -1,6 +1,9 @@
 // 폰 컨트롤러: 기울기(쿼터니언)와 회전 속도를 화면 기기로 보냄
 import { PhoneNet } from './net.js';
 import { autoFullscreen } from './device.js';
+import { Sfx } from './sfx.js';
+
+const sfx = new Sfx();
 
 autoFullscreen('portrait-primary');
 
@@ -84,6 +87,7 @@ async function askPermission() {
 }
 
 $('go').onclick = async () => {
+  sfx.unlock();
   if (!hostId) { $('startHint').textContent = 'QR 주소가 잘못됐어요. 화면 기기의 QR을 다시 찍어 주세요.'; return; }
   const ok = await askPermission();
   if (!ok) { $('startHint').textContent = '모션 센서 권한이 필요해요. 브라우저 설정에서 허용한 뒤 다시 눌러 주세요.'; return; }
@@ -110,6 +114,13 @@ $('go').onclick = async () => {
 };
 
 function onMsg(d) {
+  if (d.type === 'hit') {
+    // 손에 든 폰에서 타구음 + 친 세기에 따라 진동 길이 (아이폰 사파리는 진동 없음)
+    sfx.hit(d.power);
+    const k = Math.min(1, Math.max(0, d.power / 15));
+    if (navigator.vibrate) navigator.vibrate(Math.round(14 + 70 * k));
+    return;
+  }
   if (d.type === 'screen') {
     $('check').hidden = d.screen !== 'check';
     $('game').hidden = d.screen !== 'game';

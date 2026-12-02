@@ -110,7 +110,7 @@ export class Game {
     }
     if (this.state === 'point') {
       this.timer -= dt;
-      W.step(dt);
+      this._sounds(W.step(dt));
       if (this.timer <= 0) {
         if (this.match.over) { this.state = 'over'; this.onEvent({ type: 'over', winner: this.match.winner, score: this.match.score.slice() }); }
         else { this.state = 'play'; this.startRally(); }
@@ -121,11 +121,13 @@ export class Game {
     const m = this.match;
     if (m.phase === 'hold') this._serveHold(dt);
     const events = W.step(dt);
+    this._sounds(events);
     let res = null;
     for (const e of events) {
       if (e.type === 'paddle') {
         const who = e.id === 'p0' ? 0 : 1;
-        this.onEvent({ type: 'hit', who, speed: v3.len(e.vout), spin: v3.len(e.wout) / (2 * Math.PI) });
+        const power = Math.abs(v3.dot(v3.sub(e.vin, e.vpaddle), e.n)); // 라켓에 부딪힌 속도
+        this.onEvent({ type: 'hit', who, p: e.p, power, speed: v3.len(e.vout), spin: v3.len(e.wout) / (2 * Math.PI) });
         if (this.kind[who] === 'cpu') this.cpu.onHit();
         if (this.online && this.kind[who] === 'human') this._sendHit(e, now, W);
         let r = null;
@@ -141,6 +143,9 @@ export class Game {
     }
     if (!res && this.iJudge()) res = m.tick(dt, W.ball);
     if (res) this._result(res);
+  }
+  _sounds(events) {
+    for (const e of events) if (e.type === 'table' && e.top) this.onEvent({ type: 'bounce', p: e.p, speed: Math.abs(e.vin[1]) });
   }
   _afterHit(who) {
     const other = 1 - who;
@@ -220,7 +225,8 @@ export class Game {
     } else if (d.type === 'hit') {
       const ev = this._catchUp(d.T, d.p, d.v, d.w, now);
       const e = { type: 'paddle', id: 'p' + d.by, p: d.p, vin: d.vin, win: d.win, vout: d.v, wout: d.w };
-      this.onEvent({ type: 'hit', who: d.by, speed: v3.len(d.v), spin: v3.len(d.w) / (2 * Math.PI) });
+      // 반발 후 속도 변화 ≈ (1+반발계수) × 부딪힌 속도
+      this.onEvent({ type: 'hit', who: d.by, p: d.p, power: v3.len(v3.sub(d.v, d.vin)) / 1.75, speed: v3.len(d.v), spin: v3.len(d.w) / (2 * Math.PI) });
       if (this.state !== 'play') return;
       let res = null;
       if (this.authority() === this.localIndex) {
