@@ -68,6 +68,7 @@ export class HumanPlayer {
     this.right = [this.side, 0, 0];
     this.facing = [0, 0, -this.side];
     this.hand = 'R';
+    this.view = 'fp'; // 시점: fp(1인칭, 기본) / tp(3인칭)
     this.lane = 0.5;
     this.heading = null; // 폰 영점 방향(rad)
     this.qM = [0, 0, 0, 1];
@@ -298,6 +299,12 @@ export class HumanPlayer {
     J[R + 'Tip'] = v3.add(ik.wrist, quat.rotate(this.qNow, [0, AV.hand, 0]));
     this.joints = J;
     return this.paddle;
+  }
+  // 1인칭 눈 위치: 머리 중심에서 얼굴 쪽으로 조금 앞, 살짝 위
+  eye() {
+    const J = this.joints;
+    if (!J) return [this.base[0], 1.62, this.base[2] - this.side * 0.05];
+    return v3.add(v3.lerp(J.head, J.nose, 0.8), [0, 0.03, 0]);
   }
   // 공을 든 손 위치
   ballInHand() {

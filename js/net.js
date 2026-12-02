@@ -4,7 +4,7 @@
 // 신호 중계는 PeerJS 공개 서버(0.peerjs.com). 테스트용으로 ?peer=host:port 로 다른 서버 지정 가능
 /* global peerjs */
 
-export const PREFIX = 'pongfone-';
+export const PREFIX = 'fingpong-';
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export function randomCode(n = 5) {
   let s = '';
@@ -78,7 +78,7 @@ export class DisplayNet extends Emitter {
         if (!opened) { p.destroy(); reject(e); return; }
         this.emit('error', e);
       });
-      p.on('disconnected', () => { if (!p.destroyed) setTimeout(() => p.reconnect(), 1000); });
+      p.on('disconnected', () => { setTimeout(() => { if (!p.destroyed && p.disconnected) p.reconnect(); }, 1000); });
       p.on('connection', (conn) => this._onConn(conn));
     });
   }
@@ -213,7 +213,7 @@ export class PhoneNet extends Emitter {
       this.emit('status', e.type === 'peer-unavailable' ? '화면 기기를 찾을 수 없어요. QR을 다시 찍어 주세요' : `연결 오류 (${e.type || e})`);
       if (e.type !== 'peer-unavailable') setTimeout(() => this._retry(), 2000);
     });
-    this.peer.on('disconnected', () => { if (!this.peer.destroyed) setTimeout(() => this.peer.reconnect(), 1000); });
+    this.peer.on('disconnected', () => { setTimeout(() => { if (!this.peer.destroyed && this.peer.disconnected) this.peer.reconnect(); }, 1000); });
   }
   _retry() {
     if (this.open) return;

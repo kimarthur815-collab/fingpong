@@ -73,6 +73,10 @@ h3 { margin: 0 0 4px; font-size: 19px; }
 .checks li.ok { color: #e9f6ef; }
 .checks li small { color: var(--mut); }
 .tip { color: var(--mut); font-size: 14px; margin: 10px 0 0; }
+.view-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--bd); }
+.view-row .muted { margin: 0 6px 0 0; font-size: 14px; }
+.seg { font: inherit; font-size: 15px; font-weight: 700; padding: 7px 16px; border-radius: 10px; border: 1px solid var(--bd); background: transparent; color: var(--mut); }
+.seg.on { color: #fff; border-color: #fff; background: rgba(255, 255, 255, 0.08); }
 .cam-box { position: absolute; right: 22px; top: 18px; width: 300px; border-radius: 14px; overflow: hidden; border: 1px solid var(--bd); background: #000; }
 .cam-box canvas { display: block; width: 100%; height: auto; }
 #camMsg { position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 10px; font-size: 13px; background: rgba(0, 0, 0, 0.55); }

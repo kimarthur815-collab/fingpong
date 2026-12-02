@@ -193,7 +193,7 @@ export class Scene3D {
     const r = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     r.shadowMap.enabled = true;
-    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.shadowMap.type = THREE.PCFShadowMap;
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1.0;
     r.outputColorSpace = THREE.SRGBColorSpace;
@@ -235,6 +235,7 @@ export class Scene3D {
     for (const a of this.avatars) scene.add(a.group);
     this.cams = [0, 1].map(() => new THREE.PerspectiveCamera(50, 1, 0.05, 80));
     this.camState = [null, null];
+    this.fpState = [null, null];
     this.mirrorCam = new THREE.PerspectiveCamera(36, 1, 0.05, 50);
     this.orbitCam = new THREE.PerspectiveCamera(40, 1, 0.05, 80);
     this.ballQ = new THREE.Quaternion();
@@ -254,7 +255,6 @@ export class Scene3D {
     if (a.level === 1) r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.3));
     if (a.level === 2) r.setPixelRatio(1);
     if (a.level === 3) {
-      r.shadowMap.type = THREE.PCFShadowMap;
       this.scene.traverse((o) => { if (o.isDirectionalLight && o.shadow.map) { o.shadow.mapSize.set(1024, 1024); o.shadow.map.dispose(); o.shadow.map = null; } });
     }
   }
@@ -295,6 +295,19 @@ export class Scene3D {
     cam.position.set(s.x, 2.45, side * (HL + 3.35));
     cam.lookAt(s.x * 0.35, 0.7, -side * 0.85);
   }
+  // 1인칭: 눈은 내 머리 위치를 부드럽게 따라가고, 보는 방향은 상대 쪽으로 고정(살짝 아래)
+  _fpCam(i, eye, dt, aspect) {
+    const side = i === 0 ? 1 : -1;
+    const cam = this.cams[i];
+    const s = (this.fpState[i] ||= { p: eye.slice() });
+    const k = 1 - Math.exp(-dt / 0.08);
+    s.p = s.p.map((v, j) => v + (eye[j] - v) * k);
+    cam.position.set(s.p[0], s.p[1], s.p[2]);
+    const dx = s.p[0] * 0.35 - s.p[0], dz = -side * 1.2 - s.p[2];
+    const hd = Math.hypot(dx, dz);
+    const pitch = ((aspect < 1.2 ? 24 : 25) * Math.PI) / 180;
+    cam.lookAt(s.p[0] + dx, s.p[1] - Math.tan(pitch) * hd, s.p[2] + dz);
+  }
   render(views, dt) {
     const [W, H] = this.resize();
     const r = this.renderer;
@@ -319,15 +332,21 @@ export class Scene3D {
         this.scene.updateMatrixWorld(true);
         cam.position.set(-c[0], 1.3, c[2] - side * 3.6);
         cam.lookAt(-c[0], 0.95, c[2]);
+      } else if (v.fp) {
+        cam = this.cams[v.player];
+        this._fpCam(v.player, v.eye, dt, w / h);
+        this.avatars[v.player].parts.head.visible = false; // 내 머리만 숨김
       } else {
         cam = this.cams[v.player];
         this._followCam(v.player, v.rootX || 0, dt);
       }
       cam.aspect = w / h;
-      cam.fov = cam === this.mirrorCam ? 34 : cam === this.orbitCam ? 40 : (w / h < 1.2 ? 58 : 48);
+      if (v.fp) cam.fov = w / h < 1.2 ? 84 : 76;
+      else cam.fov = cam === this.mirrorCam ? 34 : cam === this.orbitCam ? 40 : (w / h < 1.2 ? 58 : 48);
       cam.updateProjectionMatrix();
       r.render(this.scene, cam);
       if (this.scene.scale.x !== 1) { this.scene.scale.x = 1; this.scene.updateMatrixWorld(true); }
+      if (v.fp) this.avatars[v.player].parts.head.visible = true;
     }
   }
 }

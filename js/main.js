@@ -1,4 +1,4 @@
-// PONGFONE 화면 기기 앱: 메뉴 → (온라인 로비) → QR 연결·모션 확인 → 경기 → 결과
+// FINGPONG 화면 기기 앱: 메뉴 → (온라인 로비) → QR 연결·모션 확인 → 경기 → 결과
 import { Scene3D, PLAYER_COLORS } from './scene.js';
 import { PoseTracker, assign, drawPreview } from './pose.js';
 import { HumanPlayer, proceduralJoints } from './body.js';
@@ -19,7 +19,7 @@ const app = {
   screen: 'menu', mode: null, local: [0], game: null, remoteReady: false, starting: 0,
   netReady: null, netError: null, camError: null, lastRemoteReadySent: null,
 };
-window.__pongfone = { app, humans, net, tracker, scene3d }; // 테스트용
+window.__fingpong = { app, humans, net, tracker, scene3d }; // 테스트용
 
 // ---------- CPU 계산 (웹 워커) ----------
 let worker = null;
@@ -47,9 +47,25 @@ function toMenu() {
 }
 document.querySelectorAll('[data-back]').forEach((b) => { b.onclick = toMenu; });
 
-// 접속 서버 연결 (QR·온라인에 필요)
-app.netReady = net.open().then((code) => { $('#roomCode').textContent = code; return code; })
-  .catch((e) => { app.netError = e; $('#menuNote').textContent = '연결 서버(PeerJS)에 접속하지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.'; throw e; });
+// 접속 서버 연결 (QR·온라인에 필요). 실패하면 몇 초마다 다시 시도
+let netWaiters = [];
+app.netReady = new Promise((res) => netWaiters.push(res));
+async function openNet() {
+  try {
+    const code = await net.open();
+    $('#roomCode').textContent = code;
+    app.netError = null;
+    $('#menuNote').textContent = '카메라가 있는 노트북·PC 한 대와 폰이 필요해요. 크롬 또는 엣지를 권장해요.';
+    netWaiters.forEach((f) => f(code));
+    netWaiters = [];
+    if (app.screen === 'prep') buildPrepCards();
+  } catch (e) {
+    app.netError = e;
+    $('#menuNote').textContent = '연결 서버(PeerJS)에 접속하지 못했어요. 다시 시도하는 중… 인터넷 연결을 확인해 주세요.';
+    setTimeout(openNet, 4000);
+  }
+}
+openNet();
 
 document.querySelectorAll('.mbtn').forEach((b) => {
   b.onclick = () => {
@@ -126,10 +142,7 @@ async function enterPrep(mode, localIndex) {
   show('prep');
   $('#remoteState').hidden = mode !== 'online';
   sendPhones({ type: 'screen', screen: 'check' });
-  try {
-    await app.netReady;
-    buildPrepCards();
-  } catch (e) { /* 메뉴 문구로 안내 */ }
+  app.netReady.then(() => { if (app.screen === 'prep') buildPrepCards(); });
   try {
     $('#camMsg').textContent = '카메라를 켜는 중…';
     await tracker.startCamera();
@@ -174,10 +187,20 @@ function buildPrepCards() {
           <li data-k="ready">준비 완료 <small>폰에서 누르기</small></li>
         </ul>
         <p class="tip" id="tip${i}" hidden>폰을 휘둘러 보세요. 캐릭터가 똑같이 따라 하면 잘 된 거예요.</p>
+        <div class="view-row"><span class="muted">경기 시점</span>
+          <button class="seg ${humans[i].view === 'fp' ? 'on' : ''}" data-view="fp" data-p="${i}">1인칭</button>
+          <button class="seg ${humans[i].view === 'tp' ? 'on' : ''}" data-view="tp" data-p="${i}">3인칭</button></div>
       </div>
       ${app.local.length === 2 ? '' : `<div class="stage" id="stage${i}"></div>`}`;
     cols.appendChild(col);
   }
+  cols.querySelectorAll('[data-view]').forEach((b) => {
+    b.onclick = () => {
+      const i = +b.dataset.p;
+      humans[i].view = b.dataset.view;
+      cols.querySelectorAll(`[data-p="${i}"]`).forEach((x) => x.classList.toggle('on', x.dataset.view === humans[i].view));
+    };
+  });
 }
 function setCheck(i, k, ok, text) {
   const li = document.querySelector(`#checks${i} li[data-k="${k}"]`);
@@ -350,12 +373,11 @@ function frame(now) {
       if (v.paddles[i]) scene3d.setPaddle(i, v.paddles[i].p, v.paddles[i].q); else scene3d.setPaddle(i, [0, 0, 0], [0, 0, 0, 1], false);
     }
     scene3d.setBall(g.world.ball.p, g.world.ball.w, dt, true);
-    if (app.mode === 'local') {
-      views.push({ player: 0, rect: [0, 0, 0.5, 1], rootX: g.rootX(0) }, { player: 1, rect: [0.5, 0, 0.5, 1], rootX: g.rootX(1) });
-    } else {
-      const me = app.mode === 'online' ? app.localIndex : 0;
-      views.push({ player: me, rect: [0, 0, 1, 1], rootX: g.rootX(me) });
-    }
+    const viewOf = (i, rect) => (humans[i].view === 'fp'
+      ? { player: i, rect, fp: true, eye: humans[i].eye() }
+      : { player: i, rect, rootX: g.rootX(i) });
+    if (app.mode === 'local') views.push(viewOf(0, [0, 0, 0.5, 1]), viewOf(1, [0.5, 0, 0.5, 1]));
+    else views.push(viewOf(app.mode === 'online' ? app.localIndex : 0, [0, 0, 1, 1]));
     if (app.screen === 'hud') updateHud();
   } else {
     const t = now / 1000;
@@ -364,7 +386,7 @@ function frame(now) {
   }
   scene3d.render(views, dt);
   scene3d.adapt(dt);
-  window.__pongfone.frames = (window.__pongfone.frames || 0) + 1;
+  window.__fingpong.frames = (window.__fingpong.frames || 0) + 1;
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
