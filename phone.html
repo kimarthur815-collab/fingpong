@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0e1116">
+<title>PONGFONE 컨트롤러</title>
+<style>
+  :root { --bg:#0e1116; --fg:#f2f2ee; --mut:#9aa0a6; --ac:#e5483b; --ok:#3fb27f; --card:#181c23; --bd:#2a303a; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font: 17px/1.45 -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+    -webkit-user-select:none; user-select:none; overscroll-behavior:none; touch-action:manipulation; }
+  main { min-height:100%; display:flex; flex-direction:column; gap:14px;
+    padding: calc(16px + env(safe-area-inset-top)) 18px calc(18px + env(safe-area-inset-bottom)); }
+  header { display:flex; justify-content:space-between; align-items:baseline; letter-spacing:.08em; }
+  header b { font-size:20px; }
+  #slot { font-weight:700; padding:3px 10px; border-radius:20px; background:var(--card); border:1px solid var(--bd); }
+  section { display:flex; flex-direction:column; gap:14px; flex:1; }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:16px; padding:14px 16px; }
+  .big { font: inherit; font-size:21px; font-weight:700; border:0; border-radius:16px; padding:22px 16px;
+    background:var(--ac); color:#fff; width:100%; }
+  .big:active { transform: scale(.98); }
+  .big.alt { background:#2b313b; }
+  .big.alt.on { background:var(--ok); }
+  .row { display:flex; gap:10px; }
+  .seg { flex:1; font:inherit; font-weight:600; padding:14px; border-radius:14px; border:1px solid var(--bd);
+    background:var(--card); color:var(--mut); }
+  .seg.on { color:#fff; border-color:#fff; }
+  #status { font-weight:700; }
+  #status.ok { color:var(--ok); }
+  .hint { color:var(--mut); font-size:15px; }
+  #score { text-align:center; font-size:44px; font-weight:800; letter-spacing:.06em; }
+  #game[hidden], #check[hidden], #start[hidden], #main[hidden] { display:none; }
+</style>
+<script src="vendor/peerjs.min.js"></script>
+<script type="module" src="js/phone.js"></script>
+</head>
+<body>
+<main>
+  <header><b>PONGFONE</b><span id="slot">1P</span></header>
+  <section id="start">
+    <div class="card">이 폰이 라켓 손잡이가 돼요. 화면 기기에 띄운 게임과 연결합니다.</div>
+    <button id="go" class="big">시작하기</button>
+    <p class="hint" id="startHint">모션 센서 권한을 물어보면 허용해 주세요.</p>
+  </section>
+  <section id="main" hidden>
+    <div class="card"><div id="status">연결 중…</div><div class="hint" id="sub"></div></div>
+    <div id="check">
+      <div class="card" style="margin-bottom:14px">폰 아래쪽을 라켓 손잡이처럼 쥐고, <b>화면이 나를 보게 똑바로 세운 채</b> 영점 맞추기를 누르세요.</div>
+      <div class="row" style="margin-bottom:14px">
+        <button id="handR" class="seg on">오른손 라켓</button>
+        <button id="handL" class="seg">왼손 라켓</button>
+      </div>
+      <button id="calib" class="big">영점 맞추기</button>
+      <div style="height:14px"></div>
+      <button id="ready" class="big alt">준비 완료</button>
+    </div>
+    <div id="game" hidden>
+      <div id="score">0 : 0</div>
+      <p class="hint" style="text-align:center">라켓이 틀어졌으면 똑바로 세우고 누르세요</p>
+      <button id="calib2" class="big alt">영점 다시 맞추기</button>
+    </div>
+  </section>
+</main>
+</body>
+</html>

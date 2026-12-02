@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#07080b">
+<title>PONGFONE</title>
+<link rel="stylesheet" href="css/style.css">
+<script src="vendor/peerjs.min.js"></script>
+<script type="module" src="js/main.js"></script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<div id="ui">
+  <!-- 메뉴 -->
+  <section id="menu" class="screen">
+    <div class="menu-wrap">
+      <h1 class="logo">PONG<span>FONE</span></h1>
+      <p class="tag">폰이 라켓, 카메라가 내 몸</p>
+      <div class="menu-buttons">
+        <button class="mbtn" data-mode="cpu"><b>혼자 하기</b><small>CPU와 대전</small></button>
+        <button class="mbtn" data-mode="local"><b>둘이 하기</b><small>한 화면 앞에 나란히</small></button>
+        <button class="mbtn" data-mode="online"><b>온라인 대전</b><small>각자 화면 기기 + 폰</small></button>
+      </div>
+      <p class="note" id="menuNote">카메라가 있는 노트북·PC 한 대와 폰이 필요해요. 크롬 또는 엣지를 권장해요.</p>
+    </div>
+  </section>
+
+  <!-- 온라인 로비 -->
+  <section id="lobby" class="screen" hidden>
+    <button class="back" data-back>← 메뉴</button>
+    <div class="center-card">
+      <h2>온라인 대전</h2>
+      <div class="lobby-cols">
+        <div class="lobby-col">
+          <h3>방 만들기</h3>
+          <p class="muted">이 코드를 상대에게 알려 주세요</p>
+          <div class="room-code" id="roomCode">·····</div>
+          <p class="muted" id="hostWait">상대를 기다리는 중…</p>
+        </div>
+        <div class="lobby-col">
+          <h3>방 들어가기</h3>
+          <p class="muted">상대가 알려 준 코드</p>
+          <input id="joinCode" maxlength="5" autocomplete="off" spellcheck="false" placeholder="코드 5자리">
+          <button class="pbtn" id="joinBtn">들어가기</button>
+          <p class="muted" id="joinMsg"></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 연결 + 모션 확인 -->
+  <section id="prep" class="screen" hidden>
+    <div class="prep-top">
+      <button class="back" data-back>← 메뉴</button>
+      <div>
+        <h2>준비</h2>
+        <p class="muted" id="prepHint">폰으로 QR을 찍어 연결한 뒤, 카메라 앞에서 몸이 잘 따라 움직이는지 확인하세요</p>
+      </div>
+      <div id="remoteState" class="pill" hidden></div>
+    </div>
+    <div class="prep-cols" id="prepCols"></div>
+    <div class="cam-box">
+      <canvas id="camView" width="480" height="270"></canvas>
+      <div id="camMsg">카메라를 켜는 중…</div>
+    </div>
+  </section>
+
+  <!-- 경기 중 -->
+  <section id="hud" class="screen" hidden>
+    <button class="back small" data-back>메뉴</button>
+    <div class="score" id="score"></div>
+    <div class="msg" id="msg"></div>
+    <div class="warn" id="warn" hidden></div>
+    <div class="split-line" id="splitLine" hidden></div>
+  </section>
+
+  <!-- 결과 -->
+  <section id="over" class="screen" hidden>
+    <div class="center-card">
+      <h2 id="overTitle"></h2>
+      <div class="room-code" id="overScore"></div>
+      <div class="row">
+        <button class="pbtn" id="againBtn">다시 하기</button>
+        <button class="pbtn ghost" data-back>메뉴로</button>
+      </div>
+      <p class="muted" id="overNote"></p>
+    </div>
+  </section>
+</div>
+</body>
+</html>

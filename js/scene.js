@@ -1,0 +1,333 @@
+// 3D 장면: 실내 경기장, 탁구대, 네트, 공, 라켓, 마네킹, 시점(분할 화면)
+import * as THREE from '../vendor/three.min.js';
+import { RoomEnvironment } from '../vendor/three.min.js';
+import { TABLE, BALL_R, PADDLE } from './physics.js';
+import { Mannequin } from './avatar.js';
+
+const HL = TABLE.L / 2, HW = TABLE.W / 2;
+export const PLAYER_COLORS = [
+  { body: 0xece9e2, joint: 0xb9b3a8, css: '#f1ede4' }, // 1P 진주색
+  { body: 0x3b4049, joint: 0x23272e, css: '#8d97a8' }, // 2P 흑연색
+];
+
+function canvasTex(w, h, draw) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+function makeTable() {
+  const g = new THREE.Group();
+  const topTex = canvasTex(2048, 1140, (x, w, h) => {
+    x.fillStyle = '#1d4c8c';
+    x.fillRect(0, 0, w, h);
+    // 미세한 결
+    for (let i = 0; i < 9000; i++) {
+      x.fillStyle = `rgba(255,255,255,${Math.random() * 0.025})`;
+      x.fillRect(Math.random() * w, Math.random() * h, 2, 2);
+    }
+    const px = w / TABLE.L;
+    x.fillStyle = '#f4f4f0';
+    const e = 0.02 * px;
+    x.fillRect(0, 0, w, e); x.fillRect(0, h - e, w, e); x.fillRect(0, 0, e, h); x.fillRect(w - e, 0, e, h);
+    x.fillRect(0, h / 2 - 1.5, w, 3); // 중앙선 3mm
+  });
+  const top = new THREE.Mesh(
+    new THREE.BoxGeometry(TABLE.W, TABLE.T, TABLE.L),
+    [
+      new THREE.MeshStandardMaterial({ color: 0x173f75, roughness: 0.5 }),
+      new THREE.MeshStandardMaterial({ color: 0x173f75, roughness: 0.5 }),
+      new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.62, metalness: 0 }),
+      new THREE.MeshStandardMaterial({ color: 0x10223f }),
+      new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.5 }),
+      new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.5 }),
+    ],
+  );
+  // BoxGeometry 윗면 uv가 x→u, z→v 이므로 길이 방향(z)이 텍스처 가로가 되게 회전
+  topTex.center.set(0.5, 0.5);
+  topTex.rotation = Math.PI / 2;
+  top.position.y = TABLE.H - TABLE.T / 2;
+  top.castShadow = true;
+  top.receiveShadow = true;
+  g.add(top);
+  // 다리와 프레임
+  const metal = new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.45, metalness: 0.6 });
+  const legGeo = new THREE.BoxGeometry(0.05, TABLE.H - TABLE.T, 0.05);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const leg = new THREE.Mesh(legGeo, metal);
+    leg.position.set(sx * (HW - 0.12), (TABLE.H - TABLE.T) / 2, sz * (HL - 0.3));
+    leg.castShadow = true;
+    g.add(leg);
+  }
+  for (const sz of [-1, 1]) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(TABLE.W - 0.3, 0.05, 0.05), metal);
+    bar.position.set(0, 0.2, sz * (HL - 0.3));
+    g.add(bar);
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(TABLE.W - 0.12, 0.08, 0.04), metal);
+    apron.position.set(0, TABLE.H - TABLE.T - 0.05, sz * (HL - 0.12));
+    g.add(apron);
+  }
+  // 네트
+  const netTex = canvasTex(512, 64, (x, w, h) => {
+    x.clearRect(0, 0, w, h);
+    x.strokeStyle = 'rgba(20,28,48,0.95)';
+    x.lineWidth = 1.4;
+    for (let i = 0; i <= w; i += 6) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i, h); x.stroke(); }
+    for (let j = 0; j <= h; j += 6) { x.beginPath(); x.moveTo(0, j); x.lineTo(w, j); x.stroke(); }
+  });
+  netTex.wrapS = THREE.RepeatWrapping;
+  netTex.repeat.set(3, 1);
+  const NW = TABLE.W + 2 * TABLE.netOver;
+  const net = new THREE.Mesh(new THREE.PlaneGeometry(NW, TABLE.netH - 0.015),
+    new THREE.MeshStandardMaterial({ map: netTex, transparent: true, side: THREE.DoubleSide, roughness: 0.9, alphaTest: 0.05 }));
+  net.position.set(0, TABLE.H + (TABLE.netH - 0.015) / 2, 0);
+  net.castShadow = true;
+  g.add(net);
+  const tape = new THREE.Mesh(new THREE.BoxGeometry(NW, 0.015, 0.006), new THREE.MeshStandardMaterial({ color: 0xf6f6f2, roughness: 0.6 }));
+  tape.position.set(0, TABLE.H + TABLE.netH - 0.0075, 0);
+  tape.castShadow = true;
+  g.add(tape);
+  for (const sx of [-1, 1]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.02, TABLE.netH + 0.03, 0.03), metal);
+    post.position.set(sx * (NW / 2 + 0.01), TABLE.H + (TABLE.netH + 0.03) / 2 - 0.03, 0);
+    post.castShadow = true;
+    g.add(post);
+    const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.04, 0.05), metal);
+    clamp.position.set(sx * (HW + 0.05), TABLE.H - 0.02, 0);
+    g.add(clamp);
+  }
+  return g;
+}
+
+function makeArena(scene) {
+  // 바닥: 경기장용 붉은 갈색 매트 + 바깥 어두운 바닥
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshStandardMaterial({ color: 0x1b1c20, roughness: 0.85 }));
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  scene.add(floor);
+  const court = new THREE.Mesh(new THREE.PlaneGeometry(7, 14), new THREE.MeshStandardMaterial({ color: 0x6e2c27, roughness: 0.62, metalness: 0.0 }));
+  court.rotation.x = -Math.PI / 2;
+  court.position.y = 0.002;
+  court.receiveShadow = true;
+  scene.add(court);
+  // 펜스
+  const fenceMat = new THREE.MeshStandardMaterial({ color: 0x15264a, roughness: 0.55 });
+  const capMat = new THREE.MeshStandardMaterial({ color: 0x2c4a86, roughness: 0.4 });
+  const fence = (w, x, z, ry) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.72, 0.05), fenceMat);
+    m.position.set(x, 0.36, z);
+    m.rotation.y = ry;
+    m.receiveShadow = true;
+    scene.add(m);
+    const c = new THREE.Mesh(new THREE.BoxGeometry(w, 0.025, 0.06), capMat);
+    c.position.set(x, 0.735, z);
+    c.rotation.y = ry;
+    scene.add(c);
+  };
+  fence(7, 0, -7, 0); fence(7, 0, 7, 0); fence(14, -3.5, 0, Math.PI / 2); fence(14, 3.5, 0, Math.PI / 2);
+  // 관중석(어둠 속 계단) — 사람 없이 형태만
+  const standMat = new THREE.MeshStandardMaterial({ color: 0x14161b, roughness: 0.9 });
+  const seatMat = new THREE.MeshStandardMaterial({ color: 0x232838, roughness: 0.8 });
+  for (const [cx, cz, w, ry] of [[0, -12, 18, 0], [0, 12, 18, Math.PI], [-10, 0, 22, Math.PI / 2], [10, 0, 22, -Math.PI / 2]]) {
+    const g = new THREE.Group();
+    for (let k = 0; k < 9; k++) {
+      const step = new THREE.Mesh(new THREE.BoxGeometry(w, 0.45, 0.9), k % 2 ? standMat : seatMat);
+      step.position.set(0, 0.6 + k * 0.45, -k * 0.9);
+      g.add(step);
+    }
+    g.position.set(cx, 0, cz);
+    g.rotation.y = ry;
+    scene.add(g);
+  }
+  // 천장 조명 띠
+  const lampMat = new THREE.MeshBasicMaterial({ color: 0xfff3dc });
+  for (const x of [-2.2, 2.2]) for (const z of [-4, 0, 4]) {
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.04, 0.35), lampMat);
+    lamp.position.set(x, 7.5, z);
+    scene.add(lamp);
+  }
+}
+
+function makePaddle() {
+  const g = new THREE.Group();
+  const shape = new THREE.Shape();
+  shape.absellipse(0, 0, PADDLE.ax, PADDLE.ay, 0, Math.PI * 2, false, 0);
+  const wood = new THREE.MeshStandardMaterial({ color: 0xc9a06a, roughness: 0.65 });
+  const blade = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: 0.0058, bevelEnabled: false, curveSegments: 48 }), wood);
+  blade.position.z = -0.0029;
+  g.add(blade);
+  const rubberGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.0021, bevelEnabled: true, bevelThickness: 0.0004, bevelSize: 0.0006, bevelSegments: 2, curveSegments: 48 });
+  const red = new THREE.Mesh(rubberGeo, new THREE.MeshPhysicalMaterial({ color: 0xc8231d, roughness: 0.42, clearcoat: 0.3 }));
+  red.position.z = 0.0029;
+  const black = new THREE.Mesh(rubberGeo, new THREE.MeshPhysicalMaterial({ color: 0x141414, roughness: 0.45, clearcoat: 0.3 }));
+  black.position.z = -0.0029 - 0.0021;
+  g.add(red, black);
+  const handle = new THREE.Mesh(new THREE.CapsuleGeometry(0.0135, 0.085, 6, 16), wood);
+  handle.scale.set(1, 1, 0.82);
+  handle.position.y = -(PADDLE.ay + 0.042);
+  g.add(handle);
+  g.traverse((m) => { if (m.isMesh) { m.castShadow = true; } });
+  return g;
+}
+
+function makeBall() {
+  const tex = canvasTex(256, 128, (x, w, h) => {
+    x.fillStyle = '#fbfbf8';
+    x.fillRect(0, 0, w, h);
+    x.fillStyle = 'rgba(150,150,150,0.55)';
+    x.fillRect(0, h / 2 - 2, w, 4); // 이음선 — 회전이 보이게
+    x.fillStyle = '#d0372c';
+    x.beginPath(); x.arc(w * 0.25, h * 0.33, 10, 0, Math.PI * 2); x.fill();
+  });
+  const m = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 32, 20), new THREE.MeshPhysicalMaterial({ map: tex, roughness: 0.4, clearcoat: 0.2 }));
+  m.castShadow = true;
+  return m;
+}
+
+export class Scene3D {
+  constructor(canvas) {
+    const r = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    r.shadowMap.enabled = true;
+    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.toneMappingExposure = 1.0;
+    r.outputColorSpace = THREE.SRGBColorSpace;
+    r.setScissorTest(true);
+    this.renderer = r;
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x07080b);
+    scene.fog = new THREE.Fog(0x07080b, 9, 26);
+    const pm = new THREE.PMREMGenerator(r);
+    scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.32;
+    this.scene = scene;
+    scene.add(new THREE.HemisphereLight(0xc4d0ff, 0x2a1715, 0.45));
+    const key = new THREE.DirectionalLight(0xfff4e2, 2.6);
+    key.position.set(1.2, 9, 1.6);
+    key.target.position.set(0, 0, 0);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    const sc = key.shadow.camera;
+    sc.left = -3.2; sc.right = 3.2; sc.top = 4.6; sc.bottom = -4.6; sc.near = 4; sc.far = 13;
+    key.shadow.bias = -0.0003;
+    key.shadow.normalBias = 0.01;
+    key.shadow.radius = 3;
+    scene.add(key, key.target);
+    for (const z of [-3.5, 3.5]) {
+      const s = new THREE.SpotLight(0xffe7c4, 30, 16, 0.55, 0.6, 1.6);
+      s.position.set(0, 7, z);
+      s.target.position.set(0, 0, z * 0.4);
+      scene.add(s, s.target);
+    }
+    makeArena(scene);
+    this.table = makeTable();
+    scene.add(this.table);
+    this.ball = makeBall();
+    scene.add(this.ball);
+    this.paddles = [makePaddle(), makePaddle()];
+    scene.add(...this.paddles);
+    this.avatars = PLAYER_COLORS.map((c) => new Mannequin(c.body, c.joint));
+    for (const a of this.avatars) scene.add(a.group);
+    this.cams = [0, 1].map(() => new THREE.PerspectiveCamera(50, 1, 0.05, 80));
+    this.camState = [null, null];
+    this.mirrorCam = new THREE.PerspectiveCamera(36, 1, 0.05, 50);
+    this.orbitCam = new THREE.PerspectiveCamera(40, 1, 0.05, 80);
+    this.ballQ = new THREE.Quaternion();
+  }
+  // 느린 기기면 화질을 단계적으로 낮춤 (해상도 → 그림자)
+  adapt(dt) {
+    const a = (this._adapt ||= { acc: 0, n: 0, level: 0, cool: 3 });
+    a.cool -= dt;
+    a.acc += dt; a.n++;
+    if (a.acc < 2) return;
+    const avg = a.acc / a.n;
+    a.acc = 0; a.n = 0;
+    if (a.cool > 0 || avg < 0.024 || a.level >= 3) return;
+    a.level++;
+    a.cool = 3;
+    const r = this.renderer;
+    if (a.level === 1) r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.3));
+    if (a.level === 2) r.setPixelRatio(1);
+    if (a.level === 3) {
+      r.shadowMap.type = THREE.PCFShadowMap;
+      this.scene.traverse((o) => { if (o.isDirectionalLight && o.shadow.map) { o.shadow.mapSize.set(1024, 1024); o.shadow.map.dispose(); o.shadow.map = null; } });
+    }
+  }
+  resize() {
+    const c = this.renderer.domElement;
+    const w = c.clientWidth, h = c.clientHeight;
+    if (c.width !== Math.floor(w * this.renderer.getPixelRatio()) || c.height !== Math.floor(h * this.renderer.getPixelRatio())) {
+      this.renderer.setSize(w, h, false);
+    }
+    return [w, h];
+  }
+  setPaddle(i, p, q, visible = true) {
+    const m = this.paddles[i];
+    m.visible = visible;
+    if (!visible) return;
+    m.position.set(p[0], p[1], p[2]);
+    m.quaternion.set(q[0], q[1], q[2], q[3]);
+  }
+  setBall(p, w, dt, visible = true) {
+    this.ball.visible = visible;
+    this.ball.position.set(p[0], p[1], p[2]);
+    if (w && dt) {
+      const a = Math.hypot(w[0], w[1], w[2]);
+      if (a > 1e-3) {
+        // 화면에서 너무 빠른 회전은 줄무늬처럼 보이므로 시각적으로만 제한
+        const ang = Math.min(a * dt, 0.9);
+        const dq = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(w[0] / a, w[1] / a, w[2] / a), ang);
+        this.ball.quaternion.premultiply(dq);
+      }
+    }
+  }
+  // 플레이어 i 뒤에서 보는 3인칭 카메라
+  _followCam(i, rootX, dt) {
+    const side = i === 0 ? 1 : -1;
+    const cam = this.cams[i];
+    const s = (this.camState[i] ||= { x: 0 });
+    s.x += (rootX * 0.5 - s.x) * Math.min(1, dt * 3);
+    cam.position.set(s.x, 2.45, side * (HL + 3.35));
+    cam.lookAt(s.x * 0.35, 0.7, -side * 0.85);
+  }
+  render(views, dt) {
+    const [W, H] = this.resize();
+    const r = this.renderer;
+    for (const v of views) {
+      const x = Math.round(v.rect[0] * W), y = Math.round(v.rect[1] * H);
+      const w = Math.round(v.rect[2] * W), h = Math.round(v.rect[3] * H);
+      r.setViewport(x, y, w, h);
+      r.setScissor(x, y, w, h);
+      let cam;
+      this.table.visible = !v.mirror;
+      if (v.orbit !== undefined) {
+        cam = this.orbitCam;
+        const a = v.orbit * 0.08 + 0.9;
+        cam.position.set(Math.sin(a) * 5.6, 2.5, Math.cos(a) * 5.6);
+        cam.lookAt(0, 0.75, 0);
+      } else if (v.mirror) {
+        // 거울처럼 보이게 장면 전체를 좌우 반전 (three.js가 면 방향도 맞춰 줌)
+        cam = this.mirrorCam;
+        const side = v.player === 0 ? 1 : -1;
+        const c = v.center || [0, 1.0, side * (HL + 0.65)];
+        this.scene.scale.x = -1;
+        this.scene.updateMatrixWorld(true);
+        cam.position.set(-c[0], 1.3, c[2] - side * 3.6);
+        cam.lookAt(-c[0], 0.95, c[2]);
+      } else {
+        cam = this.cams[v.player];
+        this._followCam(v.player, v.rootX || 0, dt);
+      }
+      cam.aspect = w / h;
+      cam.fov = cam === this.mirrorCam ? 34 : cam === this.orbitCam ? 40 : (w / h < 1.2 ? 58 : 48);
+      cam.updateProjectionMatrix();
+      r.render(this.scene, cam);
+      if (this.scene.scale.x !== 1) { this.scene.scale.x = 1; this.scene.updateMatrixWorld(true); }
+    }
+  }
+}

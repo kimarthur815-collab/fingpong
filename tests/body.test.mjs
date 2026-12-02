@@ -1,0 +1,123 @@
+// 카메라+폰 융합 검증 (가짜 랜드마크): node tests/body.test.mjs
+import { HumanPlayer, TUNE } from '../js/body.js';
+import { quat, v3 } from '../js/physics.js';
+
+let fails = 0;
+const check = (n, ok, info = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${n}  ${info}`); if (!ok) fails++; };
+const f = (x) => x.toFixed(2);
+
+// MediaPipe 좌표계(세계: x=화면 오른쪽=사람 왼쪽, y=아래, z=카메라 쪽이 -)로 서 있는 사람
+function standing() {
+  const w = new Array(33).fill(null).map(() => [0, 0, 0]);
+  const set = (i, x, y, z) => { w[i] = [x, y, z]; };
+  set(0, 0, -0.62, -0.08); set(7, 0.07, -0.6, 0); set(8, -0.07, -0.6, 0);
+  for (const i of [1, 2, 3]) set(i, 0.03, -0.65, -0.06);
+  for (const i of [4, 5, 6]) set(i, -0.03, -0.65, -0.06);
+  set(9, 0.02, -0.57, -0.07); set(10, -0.02, -0.57, -0.07);
+  set(11, 0.18, -0.48, 0); set(12, -0.18, -0.48, 0);
+  set(13, 0.22, -0.22, -0.05); set(14, -0.22, -0.22, -0.1);
+  set(15, 0.2, 0.0, -0.15); set(16, -0.25, -0.05, -0.3);
+  set(17, 0.2, 0.05, -0.2); set(18, -0.27, -0.06, -0.36);
+  set(19, 0.2, 0.06, -0.2); set(20, -0.27, -0.08, -0.38);
+  set(21, 0.19, 0.03, -0.19); set(22, -0.26, -0.07, -0.35);
+  set(23, 0.1, 0, 0); set(24, -0.1, 0, 0);
+  set(25, 0.12, 0.42, -0.05); set(26, -0.12, 0.42, -0.05);
+  set(27, 0.13, 0.84, 0); set(28, -0.13, 0.84, 0);
+  set(29, 0.13, 0.87, 0.05); set(30, -0.13, 0.87, 0.05);
+  set(31, 0.14, 0.88, -0.15); set(32, -0.14, 0.88, -0.15);
+  return w;
+}
+// 카메라 투영 (가로 화각 62°, 16:9, 거리 D, 사람이 화면 x로 offX만큼 이동)
+const FX = 1 / (2 * Math.tan(TUNE.hfov / 2));
+function project(w, D, offX) {
+  const lm = w.map(([x, y, z]) => {
+    const Z = D + z;
+    return { x: 0.5 + (FX * (x + offX)) / Z, y: 0.5 + (FX * (16 / 9) * (y - 0.1)) / Z, z: z, visibility: 0.99 };
+  });
+  return { lm, wl: w.map(([x, y, z]) => ({ x, y, z, visibility: 0.99 })) };
+}
+
+// 1) 기본 자세: 머리 > 어깨 > 엉덩이, 발은 바닥 근처, 1P는 탁구대 뒤(+z)
+{
+  const h = new HumanPlayer(0);
+  for (let k = 0; k < 10; k++) h.onPose(project(standing(), 2.5, 0), k / 30, 16 / 9);
+  h.update(10 / 30 * 1000);
+  const J = h.joints;
+  check('자세 높이 순서', J.head[1] > J.shMid[1] && J.shMid[1] > J.hip[1] && J.hip[1] > J.lKn[1], `머리 ${f(J.head[1])}, 어깨 ${f(J.shMid[1])}, 엉덩이 ${f(J.hip[1])}`);
+  check('발이 바닥 근처', Math.abs(Math.min(J.lAn[1], J.rAn[1]) - 0.08) < 0.03, f(Math.min(J.lAn[1], J.rAn[1])));
+  check('오른손(라켓)은 화면에서 오른쪽(+x)', J.rWr[0] > J.lWr[0], `오른손 x ${f(J.rWr[0])}, 왼손 x ${f(J.lWr[0])}`);
+  check('탁구대 뒤에 섬', J.hip[2] > 1.5, `z ${f(J.hip[2])}`);
+}
+// 2) 몸 이동 증폭: 오른쪽으로 0.5m → 게임에서 약 1.0m
+{
+  const h = new HumanPlayer(0);
+  for (let k = 0; k < 20; k++) h.onPose(project(standing(), 2.5, 0), k / 30, 16 / 9);
+  h.lockDepth();
+  const x0 = h.cam.root[0];
+  for (let k = 20; k < 60; k++) h.onPose(project(standing(), 2.5, -0.5), k / 30, 16 / 9); // 사람 오른쪽 = 화면 왼쪽
+  const dx = h.cam.root[0] - x0;
+  check('좌우 이동 증폭', Math.abs(dx - 0.5 * TUNE.ampX) < 0.08, `실제 0.5m → 게임 ${f(dx)}m`);
+  for (let k = 60; k < 100; k++) h.onPose(project(standing(), 2.0, -0.5), k / 30, 16 / 9); // 화면 쪽으로 0.5m
+  const dz = h.cam.root[2] - (1.37 + 0.65);
+  check('앞으로 다가가면 탁구대 쪽으로', dz < -0.4 && dz > -0.6, `실제 0.5m → 게임 ${f(dz)}m (상한 0.45m)`);
+}
+// 3) 토스: 빈손(왼손)을 위로 약 2.3m/s로 올렸다 멈춤
+{
+  const h = new HumanPlayer(0);
+  let toss = null;
+  const base = standing();
+  for (let k = 0; k < 40 && !toss; k++) {
+    const w = base.map((p) => p.slice());
+    const t = k / 30;
+    const up = k < 10 ? 0 : k < 16 ? (k - 10) * (2.3 / 30) : 6 * (2.3 / 30) + Math.max(0, (k - 16)) * 0.005;
+    for (const i of [15, 17, 19, 21]) w[i][1] -= up; // y 아래가 + 이므로 위로 = 빼기
+    h.onPose(project(w, 2.5, 0), t, 16 / 9);
+    h.update(t * 1000);
+    toss = h.detectToss();
+  }
+  check('토스 감지', !!toss && toss[1] > 1.9 && toss[1] < 3.2, toss ? `공 속도 위 ${f(toss[1])} m/s (높이 약 ${f(toss[1] ** 2 / 19.62 * 100)}cm)` : '감지 안 됨');
+}
+// 4) 폰 → 라켓: 세워서 영점 → 포핸드 면이 상대 쪽(-z), 위로 섬
+function eulerToQuat(a, b, g) {
+  const d = Math.PI / 360;
+  const qz = [0, 0, Math.sin(a * d), Math.cos(a * d)], qx = [Math.sin(b * d), 0, 0, Math.cos(b * d)], qy = [0, Math.sin(g * d), 0, Math.cos(g * d)];
+  return quat.mul(quat.mul(qz, qx), qy);
+}
+{
+  for (const idx of [0, 1]) {
+    const h = new HumanPlayer(idx);
+    const s = { t: 1000, q: eulerToQuat(37, 90, 0), w: [0, 0, 0], recv: 1000 };
+    h.calibrate(s);
+    const link = { sample: s, open: true, clock: { rtt: 4, samples: [] } };
+    const net = { sampleTime: () => 1000 };
+    h.updatePhone(1000, link, net);
+    const n = quat.rotate(h.qNow, [0, 0, 1]), up = quat.rotate(h.qNow, [0, 1, 0]);
+    const want = idx === 0 ? -1 : 1;
+    check(`${idx + 1}P 영점: 포핸드 면이 상대 쪽`, n[2] * want > 0.99 && up[1] > 0.99, `법선 ${n.map(f)}, 위 ${up.map(f)}`);
+    // 폰을 왼쪽으로 30° 돌림(위에서 볼 때 반시계, 지구 기준 alpha +30) → 라켓도 같은 쪽으로
+    const s2 = { t: 1016, q: eulerToQuat(67, 90, 0), w: [0, 0, 0], recv: 1016 };
+    link.sample = s2;
+    net.sampleTime = () => 1016;
+    h.updatePhone(1016, link, net);
+    const n2 = quat.rotate(h.qNow, [0, 0, 1]);
+    const turned = Math.atan2(n2[0], -n2[2] * -want) ;
+    // 플레이어 기준 왼쪽으로 돌면 법선이 플레이어의 왼쪽(-right)으로 감
+    const right = idx === 0 ? 1 : -1;
+    check(`${idx + 1}P 폰을 왼쪽으로 돌리면 라켓 면도 왼쪽`, n2[0] * right < -0.45, `법선 x ${f(n2[0])}`);
+  }
+}
+// 5) 회전 속도 → 라켓 속도: 세운 폰을 수직축으로 10rad/s(반시계) 돌리면 라켓은 왼쪽으로 움직임
+{
+  const h = new HumanPlayer(0);
+  for (let k = 0; k < 10; k++) h.onPose(project(standing(), 2.5, 0), k / 30, 16 / 9);
+  const s = { t: 400, q: eulerToQuat(0, 90, 0), w: [0, 0, 0], recv: 400 };
+  h.calibrate(s);
+  // 기기 좌표에서 회전축: 세운 폰의 위쪽 = 기기 y. 반시계(위에서) = +y 축 회전
+  const s2 = { t: 410, q: eulerToQuat(0, 90, 0), w: [0, 10, 0], recv: 410 };
+  const link = { sample: s2, open: true, clock: { rtt: 4, samples: [] } };
+  h.updatePhone(410, link, { sampleTime: () => 410 });
+  const p = h.update(410);
+  check('스윙 속도 방향', p.v[0] < -1, `라켓 속도 ${p.v.map(f)} m/s, 각속도 ${h.wNow.map(f)}`);
+}
+console.log(fails ? `${fails}개 실패` : '모두 통과');
+process.exit(fails ? 1 : 0);

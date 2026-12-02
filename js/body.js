@@ -1,0 +1,389 @@
+// 사람 플레이어: 카메라 자세(MediaPipe) + 폰 센서를 합쳐 캐릭터 관절과 라켓 자세를 만든다.
+//  - 라켓 각도·회전속도: 폰 (빠르고 정확)
+//  - 몸 위치·팔 위치: 카메라 (느리고 흐려질 수 있음)
+//  - 카메라 지연(약 0.1초) 동안 폰이 돈 만큼 팔을 같이 돌려서 라켓 위치를 앞당김
+import { v3, quat, TABLE } from './physics.js';
+import { SIDE } from './rules.js';
+import { quatFromBasis } from './ai.js';
+
+const HL = TABLE.L / 2;
+// 마네킹 치수(m) — 키 약 1.78m
+export const AV = {
+  hipHalf: 0.1, shHalf: 0.19, torso: 0.52, neck: 0.07, head: 0.15,
+  upper: 0.29, fore: 0.26, hand: 0.09, thigh: 0.44, shin: 0.42, foot: 0.17, ankleH: 0.08,
+  grip: 0.175, // 손목 → 라켓 판 중심 (라켓 로컬 +y)
+};
+// 임시로 정한 값
+export const TUNE = {
+  ampX: 2.0, // 좌우 이동 증폭
+  ampZ: 1.5, // 앞뒤 이동 증폭
+  hfov: (62 * Math.PI) / 180, // 웹캠 가로 화각 가정
+  pivot: 0.5, // 스윙 회전 중심: 팔꿈치(0)~어깨(1) 사이
+  tossGain: 1.15, // 카메라가 손 속도를 덜 재는 것 보정
+  tossMin: 1.0, // 토스로 인정하는 손 위쪽 속도(m/s)
+};
+const M = {
+  nose: 0, lEar: 7, rEar: 8, lSh: 11, rSh: 12, lEl: 13, rEl: 14, lWr: 15, rWr: 16,
+  lIn: 19, rIn: 20, lHip: 23, rHip: 24, lKn: 25, rKn: 26, lAn: 27, rAn: 28, lFt: 31, rFt: 32,
+};
+const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+
+// One Euro 필터 (벡터)
+class OneEuro {
+  constructor(minCut = 1.5, beta = 0.4, dCut = 1.0) { this.minCut = minCut; this.beta = beta; this.dCut = dCut; this.x = null; }
+  static a(cut, dt) { const r = 2 * Math.PI * cut * dt; return r / (r + 1); }
+  filter(x, dt) {
+    if (!this.x || dt <= 0) { this.x = x.slice(); this.dx = x.map(() => 0); return this.x; }
+    const ad = OneEuro.a(this.dCut, dt);
+    const dx = x.map((v, i) => (v - this.x[i]) / dt);
+    this.dx = this.dx.map((v, i) => v + ad * (dx[i] - v));
+    const sp = Math.hypot(...this.dx);
+    const a = OneEuro.a(this.minCut + this.beta * sp, dt);
+    this.x = this.x.map((v, i) => v + a * (x[i] - v));
+    return this.x;
+  }
+}
+
+// 2관절 IK: 어깨 S → 손목 W, 팔꿈치는 hint 쪽으로
+export function ik2(S, W, a, b, hint) {
+  const d = v3.sub(W, S);
+  let L = v3.len(d);
+  const dn = L > 1e-6 ? v3.mul(d, 1 / L) : [0, -1, 0];
+  L = clamp(L, Math.abs(a - b) + 1e-3, a + b - 1e-4);
+  const cosA = clamp((a * a + L * L - b * b) / (2 * a * L), -1, 1);
+  let h = v3.sub(hint, S);
+  h = v3.sub(h, v3.mul(dn, v3.dot(h, dn)));
+  if (v3.len(h) < 1e-4) h = Math.abs(dn[1]) < 0.9 ? v3.sub([0, -1, 0], v3.mul(dn, -dn[1])) : [1, 0, 0];
+  h = v3.norm(h);
+  const elbow = v3.add(S, v3.add(v3.mul(dn, a * cosA), v3.mul(h, a * Math.sqrt(1 - cosA * cosA))));
+  return { elbow, wrist: v3.add(S, v3.mul(dn, L)) };
+}
+
+export const JOINTS = ['hip', 'lHip', 'rHip', 'lKn', 'rKn', 'lAn', 'rAn', 'lToe', 'rToe', 'shMid', 'neck', 'head', 'lSh', 'rSh', 'lEl', 'rEl', 'lWr', 'rWr', 'lTip', 'rTip', 'nose'];
+
+export class HumanPlayer {
+  constructor(i) {
+    this.i = i;
+    this.side = SIDE[i];
+    this.right = [this.side, 0, 0];
+    this.facing = [0, 0, -this.side];
+    this.hand = 'R';
+    this.lane = 0.5;
+    this.heading = null; // 폰 영점 방향(rad)
+    this.qM = [0, 0, 0, 1];
+    this.depthCalib = null;
+    this.scale = null;
+    this.cam = null;
+    this.camSeq = 0;
+    this.usedCamSeq = -1;
+    this.oriHist = [];
+    this.lastSampleT = -1;
+    this.qNow = quat.fromAxisAngle([0, 1, 0], this.side > 0 ? Math.PI : 0);
+    this.wNow = [0, 0, 0];
+    this.base = [0, 0, this.side * (HL + 0.65)];
+    this.root = this.base.slice();
+    this.rootVel = [0, 0, 0];
+    this.rootF = new OneEuro(1.2, 0.6);
+    this.jointF = new OneEuro(2.0, 0.3);
+    this.wristOut = null;
+    this.wristOff = [0, 0, 0];
+    this.free = { hist: [], v: [0, 0, 0], p: null, armed: false, peak: null };
+    this.joints = null;
+    this.paddle = { p: v3.add(this.base, [0.2 * this.side, 1.0, -0.3 * this.side]), q: this.qNow.slice(), v: [0, 0, 0], w: [0, 0, 0] };
+    this.status = { body: false, bodyMsg: '카메라에 몸이 안 보여요', phone: false, calibrated: false, latency: 0 };
+  }
+  get racket() { return this.hand === 'R' ? 'r' : 'l'; }
+  get freeSide() { return this.hand === 'R' ? 'l' : 'r'; }
+
+  // ---------- 폰 ----------
+  // 지구 좌표(동,북,위) → 게임 좌표 회전. 영점 때 폰 뒷면이 향한 수평 방향 = 플레이어 앞
+  _setHeading(psi) {
+    this.heading = psi;
+    const c = Math.cos(psi), s = Math.sin(psi);
+    const r = this.right, f = this.facing;
+    const colE = v3.add(v3.mul(r, c), v3.mul(f, s));
+    const colN = v3.add(v3.mul(r, -s), v3.mul(f, c));
+    this.qM = quatFromBasis(colE, colN, [0, 1, 0]);
+    this.oriHist = [];
+    this.status.calibrated = true;
+  }
+  calibrate(sample) {
+    if (!sample) return false;
+    const back = quat.rotate(sample.q, [0, 0, -1]);
+    if (Math.hypot(back[0], back[1]) < 0.3) return false; // 폰이 거의 눕혀져 있음
+    this._setHeading(Math.atan2(back[0], back[1]));
+    return true;
+  }
+  _phoneToGame(q) {
+    // q_paddle = q_M ⊗ q_phone ⊗ R_y(π)  (라켓 포핸드 면 = 폰 뒷면)
+    return quat.mul(quat.mul(this.qM, q), [0, 1, 0, 0]);
+  }
+  _qAt(t) {
+    const h = this.oriHist;
+    if (!h.length) return this.qNow;
+    if (t <= h[0].t) return h[0].q;
+    for (let k = h.length - 1; k > 0; k--) {
+      if (h[k - 1].t <= t) {
+        const a = h[k - 1], b = h[k];
+        const u = b.t > a.t ? clamp((t - a.t) / (b.t - a.t), 0, 1) : 1;
+        return quat.slerp(a.q, b.q, u);
+      }
+    }
+    return h[h.length - 1].q;
+  }
+  updatePhone(now, link, net) {
+    const s = link && link.sample;
+    this.status.phone = !!(link && link.open && s && now - s.recv < 500);
+    if (!s) return;
+    if (this.heading === null) this.calibrate(s); // 첫 샘플로 임시 영점
+    const ts = net.sampleTime(link) / 1000;
+    if (s.t !== this.lastSampleT) {
+      this.lastSampleT = s.t;
+      const qg = this._phoneToGame(s.q);
+      const wEarth = quat.rotate(s.q, s.w);
+      this.wSample = quat.rotate(this.qM, wEarth);
+      this.oriHist.push({ t: ts, q: qg });
+      while (this.oriHist.length > 2 && this.oriHist[0].t < ts - 1.5) this.oriHist.shift();
+      this.qSample = qg;
+      this.tSample = ts;
+    }
+    const age = clamp(now / 1000 - this.tSample, 0, 0.06);
+    this.qNow = quat.integrate(this.qSample, this.wSample, age);
+    this.wNow = this.wSample;
+    this.status.latency = link.clock.rtt / 2;
+  }
+
+  // ---------- 카메라 ----------
+  onPose(pose, tCam, aspect) {
+    const lm = pose.lm, wl = pose.wl;
+    const vis = (k) => (lm[k].visibility == null ? 1 : lm[k].visibility);
+    const need = [M.lSh, M.rSh, M.lHip, M.rHip, M.lWr, M.rWr];
+    const upperOk = need.every((k) => vis(k) > 0.5);
+    const legsOk = [M.lKn, M.rKn, M.lAn, M.rAn].every((k) => vis(k) > 0.4);
+    this.status.body = upperOk;
+    this.status.legs = legsOk;
+    this.status.bodyMsg = !upperOk ? '상체와 두 손이 카메라에 보이게 서 주세요' : !legsOk ? '조금 뒤로 가면 다리까지 보여요' : '몸 전체가 잘 보여요';
+    if (!upperOk) return;
+    const G = (k) => {
+      const p = wl[k];
+      return [this.right[0] * -p.x + this.facing[0] * -p.z, -p.y, this.right[2] * -p.x + this.facing[2] * -p.z];
+    };
+    const mid = (a, b) => v3.mul(v3.add(a, b), 0.5);
+    const dir = (a, b) => v3.norm(v3.sub(b, a));
+    // 화면 비율로 몸 크기 → 거리 추정
+    const shN = [(lm[M.lSh].x + lm[M.rSh].x) / 2, (lm[M.lSh].y + lm[M.rSh].y) / 2];
+    const hpN = [(lm[M.lHip].x + lm[M.rHip].x) / 2, (lm[M.lHip].y + lm[M.rHip].y) / 2];
+    const torsoImg = Math.hypot(shN[0] - hpN[0], (shN[1] - hpN[1]) / aspect);
+    const torsoW = v3.len(v3.sub(mid(G(M.lSh), G(M.rSh)), mid(G(M.lHip), G(M.rHip))));
+    if (torsoImg > 0.02) {
+      const s = torsoW / torsoImg;
+      this.scale = this.scale ? this.scale + 0.12 * (s - this.scale) : s;
+    }
+    const depth = this.scale / (2 * Math.tan(TUNE.hfov / 2));
+    if (this.depthCalib === null) this.depthCalib = depth;
+    this.depthNow = depth;
+    const lateral = -(hpN[0] - this.lane) * this.scale; // 내 오른쪽(+)
+    const fwd = this.depthCalib - depth; // 화면 쪽으로 다가간 거리
+    const lat = clamp(lateral * TUNE.ampX, -1.7, 1.7);
+    const dz = clamp(fwd * TUNE.ampZ, -1.8, 0.45);
+    const rootT = v3.add(v3.add(this.base, v3.mul(this.right, lat)), v3.mul(this.facing, dz));
+
+    // 마네킹 비율로 다시 조립 (엉덩이 중심 = 원점)
+    const g = {};
+    const hipL = G(M.lHip), hipR = G(M.rHip);
+    const hipC = mid(hipL, hipR);
+    const shC = mid(G(M.lSh), G(M.rSh));
+    const hipLine = dir(hipL, hipR);
+    const spine = dir(hipC, shC);
+    const shLine = dir(G(M.lSh), G(M.rSh));
+    g.hip = [0, 0, 0];
+    g.lHip = v3.mul(hipLine, -AV.hipHalf);
+    g.rHip = v3.mul(hipLine, AV.hipHalf);
+    g.shMid = v3.mul(spine, AV.torso);
+    g.lSh = v3.add(g.shMid, v3.mul(shLine, -AV.shHalf));
+    g.rSh = v3.add(g.shMid, v3.mul(shLine, AV.shHalf));
+    g.neck = v3.add(g.shMid, v3.mul(spine, AV.neck));
+    const earC = mid(G(M.lEar), G(M.rEar));
+    g.head = v3.add(g.neck, v3.mul(dir(shC, earC), AV.head));
+    g.nose = v3.add(g.head, v3.mul(dir(earC, G(M.nose)), 0.1));
+    for (const s of ['l', 'r']) {
+      const S = s === 'l' ? M.lSh : M.rSh, E = s === 'l' ? M.lEl : M.rEl, W = s === 'l' ? M.lWr : M.rWr, I = s === 'l' ? M.lIn : M.rIn;
+      g[s + 'El'] = v3.add(g[s + 'Sh'], v3.mul(dir(G(S), G(E)), AV.upper));
+      g[s + 'Wr'] = v3.add(g[s + 'El'], v3.mul(dir(G(E), G(W)), AV.fore));
+      g[s + 'Tip'] = v3.add(g[s + 'Wr'], v3.mul(dir(G(W), G(I)), AV.hand));
+      const Hp = s === 'l' ? M.lHip : M.rHip, K = s === 'l' ? M.lKn : M.rKn, A = s === 'l' ? M.lAn : M.rAn, F = s === 'l' ? M.lFt : M.rFt;
+      if (legsOk) {
+        g[s + 'Kn'] = v3.add(g[s + 'Hip'], v3.mul(dir(G(Hp), G(K)), AV.thigh));
+        g[s + 'An'] = v3.add(g[s + 'Kn'], v3.mul(dir(G(K), G(A)), AV.shin));
+        const ft = dir(G(A), G(F));
+        g[s + 'Toe'] = v3.add(g[s + 'An'], v3.mul(v3.norm([ft[0], Math.min(ft[1], 0.2), ft[2]]), AV.foot));
+      } else {
+        // 다리가 안 보이면 살짝 굽힌 기본 자세
+        const out = v3.mul(this.right, s === 'r' ? 0.06 : -0.06);
+        g[s + 'Kn'] = v3.add(v3.add(g[s + 'Hip'], [0, -AV.thigh * 0.97, 0]), v3.add(out, v3.mul(this.facing, 0.1)));
+        g[s + 'An'] = v3.add(g[s + 'Kn'], v3.add([0, -AV.shin * 0.98, 0], v3.mul(this.facing, -0.08)));
+        g[s + 'Toe'] = v3.add(g[s + 'An'], v3.add(v3.mul(this.facing, AV.foot), [0, -0.05, 0]));
+      }
+    }
+    const minAnkle = Math.min(g.lAn[1], g.rAn[1]);
+    const hipY = clamp(AV.ankleH - minAnkle, 0.55, 1.02);
+    // 프레임 저장
+    const flat = JOINTS.flatMap((k) => g[k]);
+    const dt = this.cam ? Math.max(1e-3, tCam - this.cam.t) : 0.033;
+    const sm = this.jointF.filter(flat, dt);
+    const rel = {};
+    JOINTS.forEach((k, idx) => { rel[k] = [sm[idx * 3], sm[idx * 3 + 1], sm[idx * 3 + 2]]; });
+    const rootPrev = this.cam ? this.cam.root : rootT;
+    const rootS = this.rootF.filter([rootT[0], hipY, rootT[2]], dt);
+    this.rootVel = v3.lerp(this.rootVel, v3.mul(v3.sub(rootS, rootPrev), 1 / dt), 0.35);
+    // 라켓 팔 회전 중심(팔꿈치~어깨)의 속도: 밀어내기처럼 회전 없는 움직임도 라켓 속도에 넣기 위해
+    const Rr = this.racket;
+    const pivotW = v3.add(rootS, v3.lerp(rel[Rr + 'El'], rel[Rr + 'Sh'], TUNE.pivot));
+    if (this.cam && this.cam.pivot) {
+      let pv = v3.mul(v3.sub(pivotW, this.cam.pivot), 1 / dt);
+      const sp = v3.len(pv);
+      if (sp > 4) pv = v3.mul(pv, 4 / sp); // 인식이 튈 때 과한 속도 방지
+      this.pivotVel = v3.lerp(this.pivotVel || [0, 0, 0], pv, 0.4);
+    }
+    this.cam = { t: tCam, rel, root: rootS, pivot: pivotW };
+    this.camSeq++;
+    // 빈손(토스) 속도: 마네킹 비율로 바꾸기 전, 실제 손목 위치(엉덩이 기준, m)로 잼
+    const fh = G(this.freeSide === 'l' ? M.lWr : M.rWr);
+    this.free.hist.push({ t: tCam, p: v3.sub(fh, hipC) });
+    while (this.free.hist.length > 5) this.free.hist.shift();
+  }
+  // 깊이 영점(준비 완료 때 현재 위치를 기준으로)
+  lockDepth() { if (this.depthNow) this.depthCalib = this.depthNow; }
+
+  // ---------- 매 프레임 ----------
+  update(now) {
+    const t = now / 1000;
+    const cam = this.cam;
+    if (!cam) {
+      this.joints = null;
+      return this.paddle;
+    }
+    // 몸 위치는 카메라 사이를 부드럽게 이어 줌
+    const age = clamp(t - cam.t, 0, 0.1);
+    const root = v3.add(cam.root, v3.mul([this.rootVel[0], 0, this.rootVel[2]], age));
+    const J = {};
+    for (const k of JOINTS) J[k] = v3.add(root, cam.rel[k]);
+    const R = this.racket;
+    const sh = J[R + 'Sh'], el = J[R + 'El'], wrCam = J[R + 'Wr'];
+    const pivot = v3.lerp(el, sh, TUNE.pivot);
+    // 카메라 프레임 이후 폰이 돈 만큼 팔을 같이 돌림
+    const dq = quat.mul(this.qNow, quat.conj(this._qAt(cam.t)));
+    let wrist = v3.add(pivot, quat.rotate(dq, v3.sub(wrCam, pivot)));
+    const reach = AV.upper + AV.fore;
+    const ds = v3.sub(wrist, sh);
+    if (v3.len(ds) > reach) wrist = v3.add(sh, v3.mul(ds, reach / v3.len(ds)));
+    // 새 카메라 프레임이 오면 튀지 않게 이어 붙임
+    if (this.camSeq !== this.usedCamSeq) {
+      if (this.wristOut) this.wristOff = v3.add(this.wristOff, v3.sub(this.wristOut, v3.add(wrist, this.wristOff)));
+      if (v3.len(this.wristOff) > 0.35) this.wristOff = [0, 0, 0];
+      this.usedCamSeq = this.camSeq;
+    }
+    const dtF = this.lastT ? clamp(t - this.lastT, 0, 0.1) : 0.016;
+    this.lastT = t;
+    this.wristOff = v3.mul(this.wristOff, Math.exp(-dtF / 0.06));
+    wrist = v3.add(wrist, this.wristOff);
+    this.wristOut = wrist;
+    const p = v3.add(wrist, quat.rotate(this.qNow, [0, AV.grip, 0]));
+    const v = v3.add(this.pivotVel || [0, 0, 0], v3.cross(this.wNow, v3.sub(p, pivot)));
+    this.paddle = { p, q: this.qNow, v, w: this.wNow };
+    // 캐릭터 라켓 팔은 라켓 손잡이에 맞춤
+    const ik = ik2(sh, wrist, AV.upper, AV.fore, el);
+    J[R + 'El'] = ik.elbow;
+    J[R + 'Wr'] = ik.wrist;
+    J[R + 'Tip'] = v3.add(ik.wrist, quat.rotate(this.qNow, [0, AV.hand, 0]));
+    this.joints = J;
+    return this.paddle;
+  }
+  // 공을 든 손 위치
+  ballInHand() {
+    if (!this.joints) return null;
+    const F = this.freeSide;
+    const w = this.joints[F + 'Wr'], tip = this.joints[F + 'Tip'];
+    return v3.add(v3.lerp(w, tip, 0.75), [0, 0.035, 0]);
+  }
+  // 토스 감지: 빈손이 위로 빠르게 올라가다 속도가 줄기 시작하면 그 순간 속도로 공을 놓음
+  detectToss() {
+    const h = this.free.hist;
+    if (h.length < 3) return null;
+    // 최근 3개로 기울기
+    const a = h[h.length - 3], c = h[h.length - 1];
+    const dt = c.t - a.t;
+    if (dt <= 0) return null;
+    const v = v3.mul(v3.sub(c.p, a.p), 1 / dt);
+    if (this.free.lastT === c.t) return null;
+    this.free.lastT = c.t;
+    const handHigh = c.p[1] > -0.12; // 손이 엉덩이 높이 근처 이상
+    if (!this.free.armed) {
+      if (v[1] > TUNE.tossMin && handHigh) { this.free.armed = true; this.free.peak = v; }
+      return null;
+    }
+    if (v[1] > this.free.peak[1]) { this.free.peak = v; return null; }
+    if (v[1] < this.free.peak[1] * 0.85) {
+      this.free.armed = false;
+      const pk = this.free.peak;
+      const vy = clamp(pk[1] * TUNE.tossGain, 1.6, 4.5);
+      // 실제 토스처럼 거의 수직: 수평 성분은 약하게만
+      return [clamp(pk[0] * 0.3, -0.4, 0.4), vy, clamp(pk[2] * 0.3, -0.4, 0.4)];
+    }
+    return null;
+  }
+  resetToss() { this.free.armed = false; this.free.peak = null; }
+}
+
+// CPU(또는 카메라 없는 캐릭터)용 자세: 몸 위치와 라켓 자세로 그럴듯한 관절을 만든다
+const rotY = (v, a) => [v[0] * Math.cos(a) + v[2] * Math.sin(a), v[1], -v[0] * Math.sin(a) + v[2] * Math.cos(a)];
+export function proceduralJoints({ side, body, paddle, ballHand = null, hand = 'R' }) {
+  const right = [side, 0, 0], fwd = [0, 0, -side];
+  const hipY = 0.86;
+  const root = [body[0], hipY, body[2]];
+  const R = hand === 'R' ? 'r' : 'l', F = hand === 'R' ? 'l' : 'r';
+  const rel = v3.sub(paddle.p, root);
+  const lat = v3.dot(rel, right) * (hand === 'R' ? 1 : -1);
+  const twist = clamp(lat * 0.7, -0.45, 0.65) * (hand === 'R' ? 1 : -1);
+  const yaw = -side * twist; // 라켓 쪽으로 상체를 돌림
+  const lean = 0.22;
+  const spine = rotY(v3.norm(v3.add([0, Math.cos(lean), 0], v3.mul(fwd, Math.sin(lean)))), yaw);
+  const shLine = rotY(right, yaw);
+  const hipLine = rotY(right, yaw * 0.35);
+  const J = {};
+  J.hip = root;
+  J.lHip = v3.add(root, v3.mul(hipLine, -AV.hipHalf));
+  J.rHip = v3.add(root, v3.mul(hipLine, AV.hipHalf));
+  J.shMid = v3.add(root, v3.mul(spine, AV.torso));
+  J.lSh = v3.add(J.shMid, v3.mul(shLine, -AV.shHalf));
+  J.rSh = v3.add(J.shMid, v3.mul(shLine, AV.shHalf));
+  J.neck = v3.add(J.shMid, v3.mul(spine, AV.neck));
+  J.head = v3.add(J.neck, v3.mul(v3.norm(v3.add(spine, v3.mul(fwd, 0.25))), AV.head));
+  const look = paddle.lookAt ? v3.norm(v3.sub(paddle.lookAt, J.head)) : fwd;
+  J.nose = v3.add(J.head, v3.mul(v3.norm([look[0], look[1] * 0.5, look[2]]), 0.1));
+  // 다리: 어깨너비로 벌리고 무릎 굽힘
+  for (const s of ['l', 'r']) {
+    const sgn = s === 'r' ? 1 : -1;
+    const an = v3.add([root[0], AV.ankleH, root[2]], v3.add(v3.mul(right, sgn * 0.24), v3.mul(fwd, sgn * 0.04 * (hand === 'R' ? -1 : 1))));
+    const leg = ik2(J[s + 'Hip'], an, AV.thigh, AV.shin, v3.add(J[s + 'Hip'], v3.add(v3.mul(fwd, 1), v3.mul(right, sgn * 0.2))));
+    J[s + 'Kn'] = leg.elbow;
+    J[s + 'An'] = leg.wrist;
+    J[s + 'Toe'] = v3.add(J[s + 'An'], v3.add(v3.mul(v3.norm(v3.add(fwd, v3.mul(right, sgn * 0.3))), AV.foot), [0, -0.05, 0]));
+  }
+  // 라켓 팔
+  const wr = v3.sub(paddle.p, quat.rotate(paddle.q, [0, AV.grip, 0]));
+  const sh = J[R + 'Sh'];
+  const hint = v3.add(sh, v3.add([0, -0.6, 0], v3.mul(R === 'r' ? right : v3.mul(right, -1), 0.5)));
+  const a = ik2(sh, wr, AV.upper, AV.fore, hint);
+  J[R + 'El'] = a.elbow;
+  J[R + 'Wr'] = a.wrist;
+  J[R + 'Tip'] = v3.add(a.wrist, quat.rotate(paddle.q, [0, AV.hand, 0]));
+  // 빈 팔: 공을 들고 있거나 균형 잡기
+  const fsh = J[F + 'Sh'];
+  const target = ballHand || v3.add(fsh, v3.add([0, -0.42, 0], v3.add(v3.mul(fwd, 0.22), v3.mul(right, F === 'l' ? -0.08 : 0.08))));
+  const b = ik2(fsh, target, AV.upper, AV.fore, v3.add(fsh, v3.add([0, -0.5, 0], v3.mul(right, F === 'l' ? -0.6 : 0.6))));
+  J[F + 'El'] = b.elbow;
+  J[F + 'Wr'] = b.wrist;
+  J[F + 'Tip'] = v3.add(b.wrist, v3.mul(v3.norm(v3.sub(b.wrist, b.elbow)), AV.hand));
+  return J;
+}

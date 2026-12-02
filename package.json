@@ -1,0 +1,8 @@
+{
+  "name": "pongfone",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tests/physics.test.mjs && node tests/rules.test.mjs && node tests/body.test.mjs"
+  }
+}

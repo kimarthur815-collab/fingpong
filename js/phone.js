@@ -1,0 +1,129 @@
+// 폰 컨트롤러: 기울기(쿼터니언)와 회전 속도를 화면 기기로 보냄
+import { PhoneNet } from './net.js';
+
+const $ = (id) => document.getElementById(id);
+const [hostId, slotStr] = decodeURIComponent(location.hash.slice(1)).split('.');
+const slot = slotStr === '1' ? 1 : 0;
+$('slot').textContent = `${slot + 1}P`;
+
+// W3C DeviceOrientation: R = Rz(α)·Rx(β)·Ry(γ) (기기 좌표 → 지구 좌표 동-북-위)
+function eulerToQuat(a, b, g) {
+  const d = Math.PI / 360;
+  const cz = Math.cos(a * d), sz = Math.sin(a * d);
+  const cx = Math.cos(b * d), sx = Math.sin(b * d);
+  const cy = Math.cos(g * d), sy = Math.sin(g * d);
+  // qz * qx
+  const x1 = cz * sx, y1 = sz * sx, z1 = sz * cx, w1 = cz * cx;
+  // (qz*qx) * qy
+  return [
+    w1 * 0 + x1 * cy + y1 * 0 - z1 * sy,
+    w1 * sy - x1 * 0 + y1 * cy + z1 * 0,
+    w1 * 0 + x1 * sy - y1 * 0 + z1 * cy,
+    w1 * cy - x1 * 0 - y1 * sy - z1 * 0,
+  ];
+}
+
+let net = null;
+let q = null;
+let w = [0, 0, 0];
+let gotMotion = false;
+let hand = 'R';
+let ready = false;
+let wakeLock = null;
+
+async function keepAwake() {
+  try {
+    if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
+  } catch (e) { /* 지원 안 함 */ }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && net) keepAwake();
+});
+
+function send() {
+  if (!net || !net.open || !q) return;
+  const r5 = (x) => Math.round(x * 1e5) / 1e5;
+  const r3 = (x) => Math.round(x * 1e3) / 1e3;
+  net.send(['s', Math.round(performance.now() * 10) / 10, r5(q[0]), r5(q[1]), r5(q[2]), r5(q[3]), r3(w[0]), r3(w[1]), r3(w[2])]);
+}
+
+function onOrient(e) {
+  if (e.alpha == null) return;
+  q = eulerToQuat(e.alpha, e.beta, e.gamma);
+}
+function onMotion(e) {
+  const r = e.rotationRate;
+  if (r && r.alpha != null) {
+    gotMotion = true;
+    const k = Math.PI / 180;
+    w = [r.beta * k, r.gamma * k, r.alpha * k]; // 기기 x, y, z 축
+  }
+  send();
+}
+
+async function askPermission() {
+  const asks = [];
+  if (typeof DeviceMotionEvent !== 'undefined' && DeviceMotionEvent.requestPermission) asks.push(DeviceMotionEvent.requestPermission());
+  if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) asks.push(DeviceOrientationEvent.requestPermission());
+  const res = await Promise.all(asks.map((p) => p.catch(() => 'denied')));
+  return res.every((r) => r === 'granted');
+}
+
+$('go').onclick = async () => {
+  if (!hostId) { $('startHint').textContent = 'QR 주소가 잘못됐어요. 화면 기기의 QR을 다시 찍어 주세요.'; return; }
+  const ok = await askPermission();
+  if (!ok) { $('startHint').textContent = '모션 센서 권한이 필요해요. 브라우저 설정에서 허용한 뒤 다시 눌러 주세요.'; return; }
+  window.addEventListener('deviceorientation', onOrient);
+  window.addEventListener('devicemotion', onMotion);
+  keepAwake();
+  $('start').hidden = true;
+  $('main').hidden = false;
+  net = new PhoneNet(hostId, slot);
+  net.on('status', (s) => { $('status').textContent = s; $('status').className = ''; });
+  net.on('open', () => {
+    $('status').textContent = `연결됨 · ${slot + 1}P`;
+    $('status').className = 'ok';
+    net.send({ type: 'hand', hand });
+    net.send({ type: 'ready', ready });
+  });
+  net.on('close', () => { $('status').textContent = '연결이 끊겼어요. 다시 연결하는 중…'; $('status').className = ''; });
+  net.on('msg', onMsg);
+  net.start();
+  setTimeout(() => {
+    if (!q) $('sub').textContent = '모션 센서 값이 안 들어와요. 이 기기는 센서가 없거나 권한이 꺼져 있어요.';
+    else if (!gotMotion) $('sub').textContent = '회전 속도 센서가 없어 스윙 속도가 부정확할 수 있어요.';
+  }, 2500);
+};
+
+function onMsg(d) {
+  if (d.type === 'screen') {
+    $('check').hidden = d.screen !== 'check';
+    $('game').hidden = d.screen !== 'game';
+    if (d.screen !== 'check') { ready = false; $('ready').classList.remove('on'); $('ready').textContent = '준비 완료'; }
+  } else if (d.type === 'score') {
+    $('score').textContent = `${d.score[0]} : ${d.score[1]}`;
+  } else if (d.type === 'info') {
+    $('sub').textContent = d.text || '';
+  }
+}
+
+function setHand(h) {
+  hand = h;
+  $('handR').classList.toggle('on', h === 'R');
+  $('handL').classList.toggle('on', h === 'L');
+  if (net) net.send({ type: 'hand', hand });
+}
+$('handR').onclick = () => setHand('R');
+$('handL').onclick = () => setHand('L');
+const calib = () => {
+  if (net) net.send({ type: 'calib' });
+  $('sub').textContent = '영점을 맞췄어요';
+};
+$('calib').onclick = calib;
+$('calib2').onclick = calib;
+$('ready').onclick = () => {
+  ready = !ready;
+  $('ready').classList.toggle('on', ready);
+  $('ready').textContent = ready ? '준비 완료 ✓' : '준비 완료';
+  if (net) net.send({ type: 'ready', ready });
+};

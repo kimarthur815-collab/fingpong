@@ -1,0 +1,370 @@
+// PONGFONE 화면 기기 앱: 메뉴 → (온라인 로비) → QR 연결·모션 확인 → 경기 → 결과
+import { Scene3D, PLAYER_COLORS } from './scene.js';
+import { PoseTracker, assign, drawPreview } from './pose.js';
+import { HumanPlayer, proceduralJoints } from './body.js';
+import { DisplayNet } from './net.js';
+import { Game } from './game.js';
+import { computeServe, computeReturn } from './ai.js';
+import { TABLE } from './physics.js';
+import qrcode from '../vendor/qrcode.js';
+
+const $ = (s) => document.querySelector(s);
+const HL = TABLE.L / 2;
+
+const scene3d = new Scene3D($('#gl'));
+const net = new DisplayNet();
+const tracker = new PoseTracker();
+const humans = [new HumanPlayer(0), new HumanPlayer(1)];
+const app = {
+  screen: 'menu', mode: null, local: [0], game: null, remoteReady: false, starting: 0,
+  netReady: null, netError: null, camError: null, lastRemoteReadySent: null,
+};
+window.__pongfone = { app, humans, net, tracker, scene3d }; // 테스트용
+
+// ---------- CPU 계산 (웹 워커) ----------
+let worker = null;
+try { worker = new Worker(new URL('./ai-worker.js', import.meta.url), { type: 'module' }); } catch (e) { worker = null; }
+const pending = new Map();
+let reqId = 0;
+if (worker) worker.onmessage = (e) => { const f = pending.get(e.data.id); pending.delete(e.data.id); if (f) f(e.data.result); };
+function planner(kind, args) {
+  if (!worker) return Promise.resolve(kind === 'serve' ? computeServe(args) : computeReturn(args));
+  return new Promise((res) => { const id = ++reqId; pending.set(id, res); worker.postMessage({ id, kind, args }); });
+}
+
+// ---------- 화면 전환 ----------
+function show(name) {
+  document.querySelectorAll('.screen').forEach((e) => { e.hidden = e.id !== name; });
+  app.screen = name;
+}
+function toMenu() {
+  if (app.game) app.game = null;
+  if (app.mode === 'online') net.closeRemote();
+  app.mode = null;
+  app.starting = 0;
+  sendPhones({ type: 'screen', screen: 'check' });
+  show('menu');
+}
+document.querySelectorAll('[data-back]').forEach((b) => { b.onclick = toMenu; });
+
+// 접속 서버 연결 (QR·온라인에 필요)
+app.netReady = net.open().then((code) => { $('#roomCode').textContent = code; return code; })
+  .catch((e) => { app.netError = e; $('#menuNote').textContent = '연결 서버(PeerJS)에 접속하지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.'; throw e; });
+
+document.querySelectorAll('.mbtn').forEach((b) => {
+  b.onclick = () => {
+    const mode = b.dataset.mode;
+    if (mode === 'online') { show('lobby'); app.mode = 'online-lobby'; return; }
+    enterPrep(mode, 0);
+  };
+});
+
+// ---------- 온라인 로비 ----------
+$('#joinBtn').onclick = async () => {
+  const code = $('#joinCode').value.trim().toUpperCase();
+  if (code.length < 5) { $('#joinMsg').textContent = '코드 5자리를 입력해 주세요'; return; }
+  if (code === net.code) { $('#joinMsg').textContent = '내 방 코드예요. 상대의 코드를 입력해 주세요'; return; }
+  $('#joinMsg').textContent = '연결 중…';
+  try {
+    await app.netReady;
+    await net.connectTo(code);
+    $('#joinMsg').textContent = '';
+    enterPrep('online', 1);
+  } catch (e) {
+    $('#joinMsg').textContent = e.message || '연결하지 못했어요';
+  }
+};
+net.on('remote', (link) => {
+  if (link.guest) return; // 내가 들어간 경우는 joinBtn에서 처리
+  if (app.screen === 'lobby') enterPrep('online', 0);
+});
+net.on('remote-lost', () => {
+  if (app.mode === 'online') {
+    toMenu();
+    $('#menuNote').textContent = '온라인 상대와 연결이 끊겼어요.';
+  }
+});
+net.on('remote-msg', (d) => {
+  if (d.type === 'ready') app.remoteReady = !!d.ready;
+  else if (d.type === 'start') startGame(d.firstServer || 0);
+  else if (app.game) app.game.onRemote(d, performance.now());
+});
+
+// ---------- 폰 ----------
+const slotOf = (i) => app.local.indexOf(i);
+function sendPhones(msg) { for (const slot of net.phones.keys()) net.sendPhone(slot, msg); }
+net.on('phone', (slot) => {
+  net.sendPhone(slot, { type: 'screen', screen: app.screen === 'hud' || app.screen === 'over' ? 'game' : 'check' });
+  if (app.game) net.sendPhone(slot, { type: 'score', score: app.game.match.score });
+});
+net.on('phone-lost', (slot) => {
+  const g = app.game;
+  if (g && (g.state === 'play' || g.state === 'countdown') && g.mode !== 'online') { g.pausedFrom = g.state; g.state = 'paused'; }
+});
+net.on('phone-msg', (slot, d) => {
+  const i = app.local[slot];
+  if (i === undefined) return;
+  const h = humans[i];
+  const link = net.phones.get(slot);
+  if (d.type === 'calib') {
+    const ok = h.calibrate(link && link.sample);
+    net.sendPhone(slot, { type: 'info', text: ok ? '영점을 맞췄어요' : '폰을 똑바로 세운 채로 다시 눌러 주세요' });
+  } else if (d.type === 'hand') h.hand = d.hand === 'L' ? 'L' : 'R';
+  else if (d.type === 'ready') h.readyFlag = !!d.ready;
+});
+
+// ---------- 준비(QR + 모션 확인) ----------
+async function enterPrep(mode, localIndex) {
+  app.mode = mode;
+  app.local = mode === 'local' ? [0, 1] : [localIndex];
+  app.remoteReady = false;
+  app.starting = 0;
+  app.localIndex = localIndex;
+  for (const h of humans) { h.readyFlag = false; h.cam = null; h.depthCalib = null; h.scale = null; }
+  if (mode === 'local') { humans[0].lane = 0.75; humans[1].lane = 0.25; } else humans[localIndex].lane = 0.5;
+  buildPrepCards();
+  show('prep');
+  $('#remoteState').hidden = mode !== 'online';
+  sendPhones({ type: 'screen', screen: 'check' });
+  try {
+    await app.netReady;
+    buildPrepCards();
+  } catch (e) { /* 메뉴 문구로 안내 */ }
+  try {
+    $('#camMsg').textContent = '카메라를 켜는 중…';
+    await tracker.startCamera();
+    $('#camMsg').textContent = '자세 인식 모델을 불러오는 중… (처음엔 10초쯤 걸려요)';
+    if (!tracker.ok) await tracker.loadModel();
+    await tracker.setNumPoses(mode === 'local' ? 2 : 1);
+    $('#camMsg').textContent = '';
+    app.camError = null;
+  } catch (e) {
+    app.camError = e;
+    $('#camMsg').textContent = e && e.name === 'NotAllowedError' ? '카메라 권한이 필요해요. 주소창의 카메라 아이콘에서 허용해 주세요' : `카메라를 켤 수 없어요 (${e && e.name || e})`;
+  }
+}
+
+function qrImg(url) {
+  const q = qrcode(0, 'M');
+  q.addData(url);
+  q.make();
+  return q.createDataURL(5, 2);
+}
+function buildPrepCards() {
+  const cols = $('#prepCols');
+  cols.innerHTML = '';
+  cols.classList.toggle('two', app.local.length === 2);
+  $('#prep').classList.toggle('two', app.local.length === 2);
+  for (const i of app.local) {
+    const slot = slotOf(i);
+    const col = document.createElement('div');
+    col.className = 'prep-col';
+    const url = net.code ? net.phoneUrl(slot) : null;
+    col.innerHTML = `
+      ${app.local.length === 2 ? `<div class="stage" id="stage${i}"></div>` : ''}
+      <div class="pcard">
+        <div class="pcard-h"><span class="dot" style="background:${PLAYER_COLORS[i].css}"></span><b>${i + 1}P</b>
+          <span class="muted" style="margin-left:auto">${app.mode === 'local' ? (i === 0 ? '왼쪽에 서는 사람' : '오른쪽에 서는 사람') : ''}</span></div>
+        <div class="qr" id="qr${i}">${url ? `<img src="${qrImg(url)}" alt="QR"><div><p><b>폰 카메라로 QR을 찍어 주세요</b></p><p class="muted">같은 와이파이면 더 빨라요</p><a href="${url}" target="_blank" rel="noopener">${url}</a></div>` : '<p>연결 서버에 접속하는 중…</p>'}</div>
+        <ul class="checks" id="checks${i}" hidden>
+          <li data-k="phone">폰 연결</li>
+          <li data-k="body">몸 인식</li>
+          <li data-k="calib">라켓 영점 <small>폰을 세우고 '영점 맞추기'</small></li>
+          <li data-k="hand">라켓 손</li>
+          <li data-k="ready">준비 완료 <small>폰에서 누르기</small></li>
+        </ul>
+        <p class="tip" id="tip${i}" hidden>폰을 휘둘러 보세요. 캐릭터가 똑같이 따라 하면 잘 된 거예요.</p>
+      </div>
+      ${app.local.length === 2 ? '' : `<div class="stage" id="stage${i}"></div>`}`;
+    cols.appendChild(col);
+  }
+}
+function setCheck(i, k, ok, text) {
+  const li = document.querySelector(`#checks${i} li[data-k="${k}"]`);
+  if (!li) return;
+  li.classList.toggle('ok', ok);
+  if (text !== undefined && li.dataset.text !== text) { li.dataset.text = text; li.innerHTML = text; }
+}
+function updatePrep(now) {
+  let allReady = true;
+  for (const i of app.local) {
+    const h = humans[i];
+    const link = net.phones.get(slotOf(i));
+    const phoneOk = !!(link && link.open);
+    document.getElementById(`qr${i}`).hidden = phoneOk;
+    document.getElementById(`checks${i}`).hidden = !phoneOk;
+    document.getElementById(`tip${i}`).hidden = !phoneOk;
+    if (!phoneOk) { allReady = false; continue; }
+    const lat = Math.round(link.clock.rtt / 2);
+    const sensorOk = h.status.phone;
+    setCheck(i, 'phone', sensorOk, sensorOk ? `폰 연결됨 <small>지연 약 ${lat}ms</small>` : '폰 연결됨 <small>센서 값을 기다리는 중</small>');
+    setCheck(i, 'body', h.status.body, `몸 인식 <small>${h.cam ? h.status.bodyMsg : '카메라에 들어와 주세요'}</small>`);
+    setCheck(i, 'calib', h.status.calibrated && sensorOk, h.status.calibrated ? '라켓 영점 <small>맞춤</small>' : "라켓 영점 <small>폰을 세우고 '영점 맞추기'</small>");
+    setCheck(i, 'hand', true, `라켓 손 <small>${h.hand === 'R' ? '오른손' : '왼손'} (폰에서 바꾸기)</small>`);
+    setCheck(i, 'ready', !!h.readyFlag, h.readyFlag ? '준비 완료' : '준비 완료 <small>폰에서 누르기</small>');
+    if (!(sensorOk && h.status.body && h.status.calibrated && h.readyFlag)) allReady = false;
+  }
+  if (app.mode === 'online') {
+    const r = net.remote;
+    $('#remoteState').textContent = !r ? '상대 연결 끊김' : app.remoteReady ? '상대: 준비 완료' : '상대: 준비 중';
+    if (r && app.lastRemoteReadySent !== allReady) { r.send('ready', { ready: allReady }); app.lastRemoteReadySent = allReady; }
+    if (r && allReady && app.remoteReady && !r.guest && !app.starting) {
+      app.starting = 1;
+      r.send('start', { firstServer: 0 });
+      startGame(0);
+    }
+    $('#prepHint').textContent = allReady ? (app.remoteReady ? '시작합니다' : '상대가 준비되면 시작해요') : '폰으로 QR을 찍어 연결한 뒤, 카메라 앞에서 몸이 잘 따라 움직이는지 확인하세요';
+  } else if (allReady && !app.starting) {
+    app.starting = 1;
+    startGame(0);
+  }
+  // 카메라 미리보기
+  const ctx = $('#camView').getContext('2d');
+  drawPreview(ctx, tracker, app.local.map((i) => PLAYER_COLORS[i].css).concat(['#fff']), app.mode === 'local' ? 2 : 1);
+}
+
+// ---------- 경기 ----------
+let wakeLock = null;
+async function keepAwake() {
+  try { if ('wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } } catch (e) { /* 지원 안 함 */ }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && app.game) keepAwake(); });
+function startGame(firstServer) {
+  app.lastRemoteReadySent = null;
+  keepAwake();
+  for (const i of app.local) humans[i].lockDepth();
+  app.game = new Game({
+    mode: app.mode, humans, net, localIndex: app.localIndex, planner, firstServer,
+    onEvent: (e) => {
+      if (e.type === 'point' || e.type === 'rally') sendPhones({ type: 'score', score: e.score || app.game.match.score });
+      if (e.type === 'over') showOver(e);
+    },
+  });
+  show('hud');
+  $('#splitLine').hidden = app.mode !== 'local';
+  sendPhones({ type: 'screen', screen: 'game' });
+  sendPhones({ type: 'score', score: [0, 0] });
+}
+function name(i) {
+  if (!app.game) return `${i + 1}P`;
+  if (app.game.kind[i] === 'cpu') return 'CPU';
+  if (app.mode === 'online') return i === app.localIndex ? `나 (${i + 1}P)` : `상대 (${i + 1}P)`;
+  return `${i + 1}P`;
+}
+function updateHud() {
+  const g = app.game;
+  const m = g.match;
+  const srv = (i) => `<span class="srv ${m.server === i && g.state !== 'over' ? '' : 'off'}"></span>`;
+  $('#score').innerHTML = `<span class="nm">${srv(0)}${name(0)}</span>${m.score[0]} : ${m.score[1]}<span class="nm">${name(1)}${srv(1)}</span>`;
+  const msg = $('#msg');
+  msg.textContent = g.message;
+  msg.classList.toggle('big', g.state === 'countdown');
+  const warn = $('#warn');
+  if (g.state === 'paused') {
+    const lost = app.local.filter((i) => !net.phones.get(slotOf(i)));
+    warn.hidden = false;
+    if (lost.length) {
+      const url = net.phoneUrl(slotOf(lost[0]));
+      if (warn.dataset.url !== url) { warn.dataset.url = url; warn.innerHTML = `${lost[0] + 1}P 폰 연결이 끊겼어요<br><small class="muted">QR을 다시 찍으면 이어서 해요</small><br><img src="${qrImg(url)}">`; }
+    } else {
+      warn.hidden = true;
+      warn.dataset.url = '';
+      g.state = g.pausedFrom || 'play';
+    }
+  } else warn.hidden = true;
+}
+function showOver(e) {
+  const w = e.winner;
+  $('#overTitle').textContent = app.mode === 'online' ? (w === app.localIndex ? '승리!' : '패배') : `${name(w)} 승리!`;
+  $('#overScore').textContent = `${e.score[0]} : ${e.score[1]}`;
+  const guest = app.mode === 'online' && net.remote && net.remote.guest;
+  $('#againBtn').hidden = guest;
+  $('#overNote').textContent = guest ? '방장이 다시 시작할 수 있어요' : '';
+  setTimeout(() => { if (app.game && app.game.state === 'over') show('over'); }, 1200);
+}
+$('#againBtn').onclick = () => {
+  if (app.mode === 'online') {
+    if (!net.remote) return toMenu();
+    net.remote.send('start', { firstServer: 0 });
+  }
+  startGame(0);
+};
+
+// ---------- 메뉴 배경: 천천히 도는 카메라 + 서 있는 마네킹 ----------
+function idleView(t) {
+  for (const i of [0, 1]) {
+    const side = i === 0 ? 1 : -1;
+    const body = [side * 0.15 * Math.sin(t * 0.5 + i), 0, side * (HL + 0.6)];
+    const p = [body[0] + side * 0.2, 0.98 + 0.02 * Math.sin(t * 1.3 + i), side * (HL + 0.28)];
+    const q = side > 0 ? [0, 1, 0, 0] : [0, 0, 0, 1];
+    scene3d.avatars[i].update(proceduralJoints({ side, body, paddle: { p, q } }));
+    scene3d.setPaddle(i, p, q);
+  }
+  scene3d.setBall([0.2 * Math.sin(t), TABLE.H + 0.25 + Math.abs(Math.sin(t * 2.6)) * 0.3, 0.6 * Math.sin(t * 0.9)], null, 0, true);
+}
+
+// ---------- 매 프레임 ----------
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.12, Math.max(0.001, (now - last) / 1000)); // 온라인 동기화를 위해 실제 시간과 맞춤 (탭 전환 같은 큰 공백만 자름)
+  last = now;
+  // 카메라 자세
+  if (tracker.ok && (app.screen === 'prep' || app.screen === 'hud' || app.screen === 'over')) {
+    const r = tracker.update();
+    if (r) {
+      const asg = assign(r.poses, app.local.length);
+      app.local.forEach((i, k) => {
+        if (asg[k]) humans[i].onPose(asg[k], r.tCam, tracker.aspect);
+        else humans[i].status.body = false;
+      });
+    }
+  }
+  for (const i of app.local) {
+    humans[i].updatePhone(now, net.phones.get(slotOf(i)), net);
+    humans[i].update(now);
+  }
+  const views = [];
+  if (app.screen === 'prep') {
+    updatePrep(now);
+    scene3d.setBall([0, -5, 0], null, 0, false);
+    for (const i of [0, 1]) {
+      const on = app.local.includes(i);
+      scene3d.avatars[i].update(on ? humans[i].joints : null);
+      scene3d.setPaddle(i, humans[i].paddle.p, humans[i].paddle.q, on && !!humans[i].joints);
+    }
+    const H = window.innerHeight, W = window.innerWidth;
+    for (const i of app.local) {
+      const el = document.getElementById(`stage${i}`);
+      if (!el) continue;
+      const b = el.getBoundingClientRect();
+      const h = humans[i];
+      const center = h.cam ? [h.cam.root[0], 1, h.cam.root[2]] : null;
+      views.push({ mirror: true, player: i, center, rect: [b.left / W, (H - b.bottom) / H, b.width / W, b.height / H] });
+    }
+  } else if ((app.screen === 'hud' || app.screen === 'over') && app.game) {
+    const g = app.game;
+    g.update(now, dt);
+    const v = g.view();
+    for (const i of [0, 1]) {
+      scene3d.avatars[i].update(v.avatars[i]);
+      if (v.paddles[i]) scene3d.setPaddle(i, v.paddles[i].p, v.paddles[i].q); else scene3d.setPaddle(i, [0, 0, 0], [0, 0, 0, 1], false);
+    }
+    scene3d.setBall(g.world.ball.p, g.world.ball.w, dt, true);
+    if (app.mode === 'local') {
+      views.push({ player: 0, rect: [0, 0, 0.5, 1], rootX: g.rootX(0) }, { player: 1, rect: [0.5, 0, 0.5, 1], rootX: g.rootX(1) });
+    } else {
+      const me = app.mode === 'online' ? app.localIndex : 0;
+      views.push({ player: me, rect: [0, 0, 1, 1], rootX: g.rootX(me) });
+    }
+    if (app.screen === 'hud') updateHud();
+  } else {
+    const t = now / 1000;
+    idleView(t);
+    views.push({ orbit: t, rect: [0, 0, 1, 1] });
+  }
+  scene3d.render(views, dt);
+  scene3d.adapt(dt);
+  window.__pongfone.frames = (window.__pongfone.frames || 0) + 1;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
