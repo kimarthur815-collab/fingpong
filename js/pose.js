@@ -70,7 +70,7 @@ export class PoseTracker {
   _initWorker(model) {
     return new Promise((resolve, reject) => {
       if (!this.worker) {
-        this.worker = new Worker(new URL('./pose-worker.js', import.meta.url), { type: 'module' });
+        this.worker = new Worker(new URL('./pose-worker.js' + new URL(import.meta.url).search, import.meta.url), { type: 'module' });
         this.worker.onmessage = (e) => this._onWorker(e.data);
         this.worker.onerror = (e) => { if (this._initReject) this._initReject(e); };
       }

@@ -101,12 +101,7 @@ h3 { margin: 0 0 4px; font-size: 19px; }
   .prep-top { padding-left: 130px; }
 }
 
-/* 폰이 화면일 때 (가로 화면, 높이가 낮음) */
-#rotate { display: none; }
-@media (orientation: portrait) {
-  .phone-display #rotate { display: flex; position: fixed; inset: 0; z-index: 50; align-items: center; justify-content: center;
-    background: var(--bg); color: var(--fg); font-size: 22px; font-weight: 800; text-align: center; padding: 30px; }
-}
+/* 폰이 화면일 때 */
 @media (max-height: 520px) {
   body { font-size: 14px; }
   h2 { font-size: 20px; }
@@ -148,4 +143,37 @@ h3 { margin: 0 0 4px; font-size: 19px; }
   .msg.big { font-size: 72px; }
   .warn { font-size: 15px; padding: 14px 16px; }
   .warn img { width: 120px; height: 120px; }
+}
+
+/* 세로 화면 (폰을 세워서 화면으로 쓸 때) */
+@media (orientation: portrait) and (max-width: 700px) {
+  body { font-size: 14px; }
+  h2 { font-size: 20px; }
+  .back { top: max(8px, env(safe-area-inset-top)); left: 8px; padding: 6px 10px; font-size: 13px; }
+  #menu { background: linear-gradient(180deg, rgba(7, 8, 11, 0.2) 0%, rgba(7, 8, 11, 0.85) 45%, rgba(7, 8, 11, 0.95) 100%); }
+  .menu-wrap { left: 6vw; width: 88vw; top: auto; bottom: max(24px, env(safe-area-inset-bottom)); transform: none; }
+  .logo { font-size: 52px; }
+  .tag { font-size: 16px; margin: 8px 0 18px; }
+  .mbtn { padding: 14px 18px; }
+  .mbtn b { font-size: 19px; }
+  .center-card { min-width: 92vw; padding: 18px 16px; }
+  .lobby-cols { grid-template-columns: 1fr; gap: 12px; }
+  .room-code { font-size: 40px; }
+  .prep-top { padding: max(8px, env(safe-area-inset-top)) 10px 0 92px; }
+  .prep-top .muted { display: none; }
+  .prep-cols { top: 56px; flex-direction: column; }
+  .prep-col, .prep-cols.two .prep-col { flex-direction: column; padding: 0 10px 10px; border-left: 0; }
+  .prep-cols.two .prep-col + .prep-col { border-top: 1px solid var(--bd); }
+  .stage { min-height: 120px; }
+  .pcard, .prep-cols.two .pcard { align-self: stretch; width: auto; padding: 12px 14px; }
+  .qr img { width: 110px; height: 110px; }
+  .qr a { display: none; }
+  .checks { font-size: 13px; gap: 2px; }
+  .tip { font-size: 12px; }
+  .cam-box, #prep.two .cam-box { width: 112px; top: 8px; right: 10px; left: auto; transform: none; z-index: 3; }
+  #camMsg { font-size: 10px; padding: 3px 6px; }
+  .score { top: max(8px, env(safe-area-inset-top)); font-size: 20px; padding: 4px 14px; gap: 10px; }
+  .score .nm { font-size: 12px; }
+  .msg { font-size: 17px; white-space: normal; width: 90vw; bottom: 5vh; }
+  .msg.big { font-size: 80px; }
 }

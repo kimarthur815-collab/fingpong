@@ -191,6 +191,7 @@ function makeBall() {
 
 // 1인칭 세로 화각: 기본 76°, 아주 넓은 화면(폰 가로)은 가로 화각이 108°를 넘지 않게
 function fpFov(aspect) {
+  if (aspect < 0.8) return 96; // 세로 화면(폰을 세워 둠)
   if (aspect < 1.2) return 84;
   const capped = (2 * Math.atan(Math.tan((54 * Math.PI) / 180) / aspect) * 180) / Math.PI;
   return Math.min(76, capped);
@@ -313,7 +314,7 @@ export class Scene3D {
     cam.position.set(s.p[0], s.p[1], s.p[2]);
     const dx = s.p[0] * 0.35 - s.p[0], dz = -side * 1.2 - s.p[2];
     const hd = Math.hypot(dx, dz);
-    const pitch = ((aspect < 1.2 ? 24 : 25 + (76 - fpFov(aspect)) * 0.3) * Math.PI) / 180;
+    const pitch = ((aspect < 0.8 ? 30 : aspect < 1.2 ? 24 : 25 + (76 - fpFov(aspect)) * 0.3) * Math.PI) / 180;
     cam.lookAt(s.p[0] + dx, s.p[1] - Math.tan(pitch) * hd, s.p[2] + dz);
   }
   render(views, dt) {
@@ -350,7 +351,8 @@ export class Scene3D {
       }
       cam.aspect = w / h;
       if (v.fp) cam.fov = fpFov(w / h);
-      else cam.fov = cam === this.mirrorCam ? 34 : cam === this.orbitCam ? 40 : (w / h < 1.2 ? 58 : 48);
+      else if (cam === this.mirrorCam) cam.fov = w / h < 0.9 ? 34 / Math.max(0.45, w / h) * 0.9 : 34; // 좁은 칸이면 팔 벌려도 다 보이게
+      else cam.fov = cam === this.orbitCam ? 40 : (w / h < 0.8 ? 76 : w / h < 1.2 ? 58 : 48);
       cam.updateProjectionMatrix();
       r.render(this.scene, cam);
       if (this.scene.scale.x !== 1) { this.scene.scale.x = 1; this.scene.updateMatrixWorld(true); }

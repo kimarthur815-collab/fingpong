@@ -12,7 +12,7 @@ import { PHONE_DISPLAY, autoFullscreen } from './device.js';
 const $ = (s) => document.querySelector(s);
 const HL = TABLE.L / 2;
 
-autoFullscreen(PHONE_DISPLAY ? 'landscape' : null);
+autoFullscreen(null); // 폰 화면 기기는 세로·가로 둘 다 됨
 if (PHONE_DISPLAY) document.body.classList.add('phone-display');
 const scene3d = new Scene3D($('#gl'));
 const net = new DisplayNet();
@@ -26,7 +26,8 @@ window.__fingpong = { app, humans, net, tracker, scene3d }; // 테스트용
 
 // ---------- CPU 계산 (웹 워커) ----------
 let worker = null;
-try { worker = new Worker(new URL('./ai-worker.js', import.meta.url), { type: 'module' }); } catch (e) { worker = null; }
+const VQ = new URL(import.meta.url).search; // 버전값(?v=..)을 워커에도 붙여 캐시된 옛 파일을 피함
+try { worker = new Worker(new URL('./ai-worker.js' + VQ, import.meta.url), { type: 'module' }); } catch (e) { worker = null; }
 const pending = new Map();
 let reqId = 0;
 if (worker) worker.onmessage = (e) => { const f = pending.get(e.data.id); pending.delete(e.data.id); if (f) f(e.data.result); };
@@ -51,7 +52,7 @@ function toMenu() {
 document.querySelectorAll('[data-back]').forEach((b) => { b.onclick = toMenu; });
 
 const MENU_NOTE = PHONE_DISPLAY
-  ? '이 폰이 화면이에요. 가로로 세워 앞 카메라에 몸 전체가 보이게 두고, 다른 폰을 라켓으로 쓰세요.'
+  ? '이 폰이 화면이에요. 세워 두고 앞 카메라에 몸 전체가 보이게 한 뒤, 다른 폰을 라켓으로 쓰세요.'
   : '카메라가 있는 노트북·PC나 폰 한 대를 화면으로 쓰고, 다른 폰을 라켓으로 써요.';
 $('#menuNote').textContent = MENU_NOTE;
 // 접속 서버 연결 (QR·온라인에 필요). 실패하면 몇 초마다 다시 시도
