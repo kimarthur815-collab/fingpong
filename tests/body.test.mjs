@@ -177,5 +177,49 @@ function accRun({ dur, accAt, wAt, cam = true }) {
   const dx = h.paddle.p[0] - before[0];
   check('카메라 보정이 0.5초 안에 따라감', dx > 0.12, `라켓 x 변화 ${f(dx)}m (손 0.2m 이동)`);
 }
+// 8) 다리가 안 보여도 앉기/점프: 몸 전체를 30cm 내리면 엉덩이도 약 30cm 내려감 (앞뒤로 움직여도)
+{
+  const noLegs = (pose) => { for (const k of [25, 26, 27, 28, 29, 30, 31, 32]) { pose.lm[k].visibility = 0.05; pose.wl[k].visibility = 0.05; } return pose; };
+  const shifted = (dy, D) => {
+    const st = standing();
+    const pr = project(st.map(([x, y, z]) => [x, y + dy, z]), D, 0);
+    pr.wl = project(st, D, 0).wl; // MediaPipe 세계 좌표는 엉덩이 중심이라 그대로
+    return noLegs(pr);
+  };
+  const h = new HumanPlayer(0);
+  let t = 0;
+  for (let k = 0; k < 20; k++) h.onPose(shifted(0, 2.5), (t += 1 / 30), 16 / 9);
+  h.lockDepth();
+  const hip0 = h.cam.root[1];
+  for (let k = 0; k < 40; k++) h.onPose(shifted(0.3, 2.5), (t += 1 / 30), 16 / 9);
+  const crouch = hip0 - h.cam.root[1];
+  check('다리 없이 앉기', crouch > 0.22 && crouch < 0.38, `엉덩이 ${f(crouch)}m 내려감 (몸 0.3m)`);
+  for (let k = 0; k < 40; k++) h.onPose(shifted(0.3, 2.0), (t += 1 / 30), 16 / 9);
+  const crouchNear = hip0 - h.cam.root[1];
+  check('앉은 채 앞으로 가도 높이 유지', Math.abs(crouchNear - crouch) < 0.06, `${f(crouchNear)}m`);
+  const J = h.update(t * 1000) && h.joints;
+  check('앉을 때 발은 바닥', Math.min(J.lAn[1], J.rAn[1]) < 0.15, `발목 높이 ${f(Math.min(J.lAn[1], J.rAn[1]))}m`);
+  for (let k = 0; k < 40; k++) h.onPose(shifted(-0.2, 2.5), (t += 1 / 30), 16 / 9);
+  check('다리 없이 점프', h.cam.root[1] - hip0 > 0.12, `엉덩이 ${f(h.cam.root[1] - hip0)}m 올라감`);
+}
+// 9) 상체만 숙이면(어깨가 내려가도) 앉은 걸로 치지 않음
+{
+  const lean = (ang, D) => {
+    const st = standing();
+    // 엉덩이(y=0)를 축으로 엉덩이 위 전부를 카메라 쪽(탁구대 쪽)으로 ang만큼 숙임
+    const bent = st.map(([x, y, z], k) => (k < 23 ? [x, y * Math.cos(ang) - z * Math.sin(ang), z * Math.cos(ang) + y * Math.sin(ang)] : [x, y, z]));
+    const pr = project(bent, D, 0);
+    for (const k of [25, 26, 27, 28, 29, 30, 31, 32]) { pr.lm[k].visibility = 0.05; pr.wl[k].visibility = 0.05; }
+    return pr;
+  };
+  const h = new HumanPlayer(0);
+  let t = 0;
+  for (let k = 0; k < 20; k++) h.onPose(lean(0, 2.5), (t += 1 / 30), 16 / 9);
+  h.lockDepth();
+  const hip0 = h.cam.root[1];
+  for (let k = 0; k < 40; k++) h.onPose(lean(0.6, 2.5), (t += 1 / 30), 16 / 9);
+  const d = hip0 - h.cam.root[1];
+  check('상체 숙이기는 앉기 아님', Math.abs(d) < 0.08, `엉덩이 ${f(d)}m 변화`);
+}
 console.log(fails ? `${fails}개 실패` : '모두 통과');
 process.exit(fails ? 1 : 0);

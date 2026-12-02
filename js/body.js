@@ -253,13 +253,19 @@ export class HumanPlayer {
     const hpN = [shN[0] + hf[0], shN[1] + hf[1]];
     if (hipOk) {
       const torsoImg = Math.hypot(shN[0] - hpN[0], (shN[1] - hpN[1]) / aspect);
-      const torsoW = v3.len(v3.sub(mid(G(M.lSh), G(M.rSh)), mid(G(M.lHip), G(M.rHip))));
+      // 카메라 방향(z) 성분은 화면에 안 보이므로 빼고 잼 (숙여도 크기 추정이 안 흔들리게)
+      const tx = (wl[M.lSh].x + wl[M.rSh].x - wl[M.lHip].x - wl[M.rHip].x) / 2, ty = (wl[M.lSh].y + wl[M.rSh].y - wl[M.lHip].y - wl[M.rHip].y) / 2;
+      const torsoW = Math.hypot(tx, ty);
       if (torsoImg > 0.02) {
         const s = torsoW / torsoImg;
         this.scale = this.scale ? this.scale + 0.12 * (s - this.scale) : s;
       }
     }
     if (!this.scale) this.scale = 1.6;
+    // 어깨 높이(카메라 높이 기준, m): 화면 위치 × 크기 비율이라 앞뒤로 움직여도 거의 그대로
+    const shRel = ((0.5 - shN[1]) * this.scale) / aspect;
+    if (this.shRel0 == null) this.shRel0 = shRel;
+    this.shRelNow = shRel;
     const depth = this.scale / (2 * Math.tan(TUNE.hfov / 2));
     if (this.depthCalib === null) this.depthCalib = depth;
     this.depthNow = depth;
@@ -289,6 +295,12 @@ export class HumanPlayer {
     const earC = mid(G(M.lEar), G(M.rEar));
     g.head = v3.add(g.neck, v3.mul(dir(shC, earC), AV.head));
     g.nose = v3.add(g.head, v3.mul(dir(earC, G(M.nose)), 0.1));
+    // 서 있을 때 엉덩이 높이 0.9m에서 어깨가 움직인 만큼 (앉기 최대 45cm, 점프 최대 30cm)
+    // 상체를 앞으로 숙여서 어깨가 내려간 만큼은 빼고 (숙이기 ≠ 앉기)
+    if (this.spineY0 == null) this.spineY0 = spine[1];
+    this.spineYNow = spine[1];
+    const leanDrop = AV.torso * (this.spineY0 - spine[1]);
+    const hipNoLegs = 0.9 - clamp(this.shRel0 - shRel - leanDrop, -0.3, 0.45);
     for (const s of ['l', 'r']) {
       const S = s === 'l' ? M.lSh : M.rSh, E = s === 'l' ? M.lEl : M.rEl, W = s === 'l' ? M.lWr : M.rWr, I = s === 'l' ? M.lIn : M.rIn;
       g[s + 'El'] = v3.add(g[s + 'Sh'], v3.mul(dir(G(S), G(E)), AV.upper));
@@ -301,17 +313,18 @@ export class HumanPlayer {
         const ft = dir(G(A), G(F));
         g[s + 'Toe'] = v3.add(g[s + 'An'], v3.mul(v3.norm([ft[0], Math.min(ft[1], 0.2), ft[2]]), AV.foot));
       } else {
-        // 다리가 안 보이면 살짝 굽힌 기본 자세
-        const out = v3.mul(this.right, s === 'r' ? 0.06 : -0.06);
-        g[s + 'Kn'] = v3.add(v3.add(g[s + 'Hip'], [0, -AV.thigh * 0.97, 0]), v3.add(out, v3.mul(this.facing, 0.1)));
-        g[s + 'An'] = v3.add(g[s + 'Kn'], v3.add([0, -AV.shin * 0.98, 0], v3.mul(this.facing, -0.08)));
+        // 다리가 안 보이면: 어깨가 내려간 만큼 앉고 올라간 만큼 뜀. 발은 바닥에 두고 무릎을 굽힘
+        const an = v3.add(g[s + 'Hip'], v3.add([0, -(hipNoLegs - AV.ankleH), 0], v3.add(v3.mul(this.right, s === 'r' ? 0.06 : -0.06), v3.mul(this.facing, 0.02))));
+        const leg = ik2(g[s + 'Hip'], an, AV.thigh, AV.shin, v3.add(g[s + 'Hip'], v3.mul(this.facing, 1)));
+        g[s + 'Kn'] = leg.elbow;
+        g[s + 'An'] = leg.wrist;
         g[s + 'Toe'] = v3.add(g[s + 'An'], v3.add(v3.mul(this.facing, AV.foot), [0, -0.05, 0]));
       }
     }
     // 라켓 손 측정값 (거르지 않은 원본, 회전 중심 기준)
     const meas = armOk ? v3.sub(g[Rr + 'Wr'], v3.lerp(g[Rr + 'El'], g[Rr + 'Sh'], TUNE.pivot)) : null;
     const minAnkle = Math.min(g.lAn[1], g.rAn[1]);
-    const hipY = clamp(AV.ankleH - minAnkle, 0.55, 1.02);
+    const hipY = legsOk ? clamp(AV.ankleH - minAnkle, 0.55, 1.02) : hipNoLegs;
     // 프레임 저장
     const flat = JOINTS.flatMap((k) => g[k]);
     const dt = this.cam ? Math.max(1e-3, tCam - this.cam.t) : 0.033;
@@ -339,7 +352,11 @@ export class HumanPlayer {
     }
   }
   // 깊이 영점(준비 완료 때 현재 위치를 기준으로)
-  lockDepth() { if (this.depthNow) this.depthCalib = this.depthNow; }
+  lockDepth() {
+    if (this.depthNow) this.depthCalib = this.depthNow;
+    if (this.shRelNow != null) this.shRel0 = this.shRelNow; // 앉기/점프 기준 높이도 지금 선 자세로
+    if (this.spineYNow != null) this.spineY0 = this.spineYNow;
+  }
 
   // ---------- 매 프레임 ----------
   update(now) {
