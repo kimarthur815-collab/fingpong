@@ -28,6 +28,8 @@ export const TUNE = {
   camTau: 0.15, // 카메라가 손 위치를 바로잡는 시간(초). 짧을수록 카메라를 더 믿음
   accTau: 0.4, // 가속도로 얻은 이동이 카메라 몫으로 넘어가는 시간(초)
   vis: 0.3, // 이보다 확실하면 관절이 보인다고 봄 (낮을수록 후함)
+  leadFrames: 1.5, // 앞당겨 예측: 화면에 실제로 보이기까지 걸리는 프레임 수만큼 폰 회전을 미리 계산
+  leadMax: 0.06, // 앞당기는 최대 시간(초)
   autoSpeed: 3.2, // 카메라 없이: 캐릭터가 알아서 움직이는 최대 속도(m/s)
   phoneTossMin: 0.4, // 카메라 없이: 폰을 이 속도(m/s) 넘게 위로 들면 토스 준비
 };
@@ -170,21 +172,33 @@ export class HumanPlayer {
     if (!s) return;
     if (this.heading === null) this.calibrate(s); // 첫 샘플로 임시 영점
     const queue = link.queue || [];
-    while (queue.length) { const x = queue.shift(); this._integrateAccel(x, net.sampleTime(link, x) / 1000); }
+    while (queue.length) { const x = queue.shift(); this._integrateAccel(x, net.sampleTime(link, x) / 1000); this.status.phoneHz = this._hz('phone', now / 1000); }
     const ts = net.sampleTime(link) / 1000;
     if (s.t !== this.lastSampleT) {
       this.lastSampleT = s.t;
-      this.status.phoneHz = this._hz('phone', now / 1000);
       const qg = this._phoneToGame(s.q);
       const wEarth = quat.rotate(s.q, s.w);
-      this.wSample = quat.rotate(this.qM, wEarth);
+      const wNew = quat.rotate(this.qM, wEarth);
+      // 각가속도 (스윙이 끝나며 느려지는 걸 예측에 반영)
+      if (this.wSample && this.tSample != null && ts - this.tSample > 0.003) {
+        const a = v3.mul(v3.sub(wNew, this.wSample), 1 / (ts - this.tSample));
+        this.alpha = this.alpha ? v3.add(v3.mul(this.alpha, 0.5), v3.mul(a, 0.5)) : a;
+      }
+      this.wSample = wNew;
       this.oriHist.push({ t: ts, q: qg });
       while (this.oriHist.length > 2 && this.oriHist[0].t < ts - 1.5) this.oriHist.shift();
       this.qSample = qg;
       this.tSample = ts;
     }
-    const age = clamp(now / 1000 - this.tSample, 0, 0.06);
-    this.qNow = quat.integrate(this.qSample, this.wSample, age);
+    // 받은 값을 지금 + 화면 지연(lead)까지 앞당김
+    const age = clamp(now / 1000 - this.tSample, 0, 0.06) + clamp(this.lead || 0, 0, TUNE.leadMax);
+    let rv = v3.mul(this.wSample, age);
+    if (this.alpha) {
+      const r2 = v3.add(rv, v3.mul(this.alpha, 0.5 * age * age));
+      // 감속은 반영하되, 더 빨라지는 쪽으로는 예측 안 함 (넘어가지 않게)
+      rv = v3.dot(r2, rv) <= 0 ? [0, 0, 0] : v3.len(r2) > v3.len(rv) ? rv : r2;
+    }
+    this.qNow = age > 0 ? quat.integrate(this.qSample, v3.mul(rv, 1 / age), age) : this.qSample;
     this.wNow = this.wSample;
     this.status.latency = link.clock.rtt / 2;
   }
@@ -233,7 +247,7 @@ export class HumanPlayer {
   _dAccNow(t) {
     const last = this.transHist[this.transHist.length - 1];
     if (!last) return [0, 0, 0];
-    return v3.add(last.d, v3.mul(this.vTrans, clamp(t - last.t, 0, 0.05)));
+    return v3.add(last.d, v3.mul(this.vTrans, clamp(t + (this.lead || 0) - last.t, 0, 0.08)));
   }
 
   // ---------- 카메라 ----------

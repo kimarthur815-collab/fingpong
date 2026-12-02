@@ -55,17 +55,54 @@ function send() {
   net.send(['s', Math.round(performance.now() * 10) / 10, r5(q[0]), r5(q[1]), r5(q[2]), r5(q[3]), r3(w[0]), r3(w[1]), r3(w[2]), r2(acc[0]), r2(acc[1]), r2(acc[2])]);
 }
 
+// 센서 고속 모드 (안드로이드 크롬): 센서를 초당 120번 직접 읽음.
+// 처음 20번은 기존 방식과 기울기를 비교해서, 다르면 안 씀
+let fastOn = false, fastLin = false;
+window.__phone = { get fast() { return fastOn; } }; // 테스트용
+function startFast() {
+  if (!('RelativeOrientationSensor' in window) || !('Gyroscope' in window)) return;
+  let ori, gyro, lin, checked = 0, bad = 0;
+  const stop = () => { fastOn = false; fastLin = false; for (const x of [ori, gyro, lin]) try { x && x.stop(); } catch (e) { /* */ } };
+  const upZ = (a) => 2 * (a[1] * a[2] + a[3] * a[0]); // 폰 위쪽(y축)이 하늘을 향하는 정도
+  try {
+    ori = new RelativeOrientationSensor({ frequency: 120, referenceFrame: 'device' });
+    gyro = new Gyroscope({ frequency: 120 });
+    lin = 'LinearAccelerationSensor' in window ? new LinearAccelerationSensor({ frequency: 120 }) : null;
+    fastLin = !!lin;
+    ori.onreading = () => {
+      const fq = ori.quaternion;
+      if (!fq) return;
+      if (!fastOn) {
+        if (!q) return;
+        if (Math.abs(upZ(fq) - upZ(q)) > 0.25) bad++;
+        if (++checked >= 20) { if (bad <= 3) fastOn = true; else stop(); }
+        return;
+      }
+      q = [fq[0], fq[1], fq[2], fq[3]];
+      send();
+    };
+    gyro.onreading = () => { if (gyro.x != null) { w = [gyro.x, gyro.y, gyro.z]; gotMotion = true; } };
+    if (lin) lin.onreading = () => { if (fastOn && lin.x != null) acc = [lin.x, lin.y, lin.z]; };
+    for (const x of [ori, gyro, lin]) if (x) { x.onerror = stop; x.start(); }
+  } catch (e) { stop(); }
+}
+
 function onOrient(e) {
-  if (e.alpha == null) return;
+  if (fastOn || e.alpha == null) return;
   q = eulerToQuat(e.alpha, e.beta, e.gamma);
 }
 function onMotion(e) {
+  if (fastOn) { if (!fastLin) onMotionAcc(e); return; } // 고속 모드면 회전·가속도 센서 값이 따로 옴
   const r = e.rotationRate;
   if (r && r.alpha != null) {
     gotMotion = true;
     const k = Math.PI / 180;
     w = [r.beta * k, r.gamma * k, r.alpha * k]; // 기기 x, y, z 축
   }
+  onMotionAcc(e);
+  send();
+}
+function onMotionAcc(e) {
   const a = e.acceleration;
   if (a && a.x != null) acc = [a.x, a.y, a.z];
   else if (e.accelerationIncludingGravity && e.accelerationIncludingGravity.x != null && q) {
@@ -75,7 +112,6 @@ function onMotion(e) {
     const gx = 2 * (x * z - ww * y) * 9.81, gy = 2 * (y * z + ww * x) * 9.81, gz = (1 - 2 * (x * x + y * y)) * 9.81;
     acc = [g.x - gx, g.y - gy, g.z - gz];
   }
-  send();
 }
 
 async function askPermission() {
@@ -93,6 +129,7 @@ $('go').onclick = async () => {
   if (!ok) { $('startHint').textContent = '모션 센서 권한이 필요해요. 브라우저 설정에서 허용한 뒤 다시 눌러 주세요.'; return; }
   window.addEventListener('deviceorientation', onOrient);
   window.addEventListener('devicemotion', onMotion);
+  startFast();
   keepAwake();
   $('start').hidden = true;
   $('main').hidden = false;

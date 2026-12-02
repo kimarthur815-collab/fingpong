@@ -199,8 +199,9 @@ function fpFov(aspect) {
 
 export class Scene3D {
   constructor(canvas) {
-    const r = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, PHONE_DISPLAY ? 1.25 : 1.75));
+    // 폰 화면은 가볍게: 계단 현상 보정 끄고 해상도 1배 (fps가 반응 속도에 더 중요)
+    const r = new THREE.WebGLRenderer({ canvas, antialias: !PHONE_DISPLAY, powerPreference: 'high-performance' });
+    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, PHONE_DISPLAY ? 1 : 1.75));
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
     r.toneMapping = THREE.ACESFilmicToneMapping;
@@ -334,11 +335,11 @@ export class Scene3D {
     if (a.acc < 2) return;
     const avg = a.acc / a.n;
     a.acc = 0; a.n = 0;
-    if (a.cool > 0 || avg < 0.024 || a.level >= 3) return;
+    if (a.cool > 0 || avg < (PHONE_DISPLAY ? 0.02 : 0.024) || a.level >= 3) return; // 폰은 50fps 밑이면 낮춤
     a.level++;
     a.cool = 3;
     const r = this.renderer;
-    if (a.level === 1) r.setPixelRatio(Math.min(window.devicePixelRatio || 1, PHONE_DISPLAY ? 1 : 1.3));
+    if (a.level === 1) r.setPixelRatio(Math.min(window.devicePixelRatio || 1, PHONE_DISPLAY ? 0.85 : 1.3));
     if (a.level === 2) r.setPixelRatio(PHONE_DISPLAY ? 0.8 : 1);
     if (a.level === 3) {
       this.scene.traverse((o) => { if (o.isDirectionalLight && o.shadow.map) { o.shadow.mapSize.set(1024, 1024); o.shadow.map.dispose(); o.shadow.map = null; } });

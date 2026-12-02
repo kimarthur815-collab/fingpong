@@ -1,7 +1,7 @@
 // FINGPONG 화면 기기 앱: 메뉴 → (온라인 로비) → QR 연결·모션 확인 → 경기 → 결과
 import { Scene3D, PLAYER_COLORS } from './scene.js';
 import { PoseTracker, assign, drawPreview } from './pose.js';
-import { HumanPlayer, proceduralJoints } from './body.js';
+import { HumanPlayer, proceduralJoints, TUNE } from './body.js';
 import { DisplayNet } from './net.js';
 import { Game } from './game.js';
 import { computeServe, computeReturn } from './ai.js';
@@ -535,7 +535,9 @@ function frame(now) {
       });
     }
   }
+  const lead = Math.min(0.06, TUNE.leadFrames / Math.max(20, app.fps || 60)); // 화면에 보이기까지의 지연
   for (const i of app.local) {
+    humans[i].lead = lead;
     humans[i].updatePhone(now, net.phones.get(slotOf(i)), net);
     humans[i].update(now);
   }

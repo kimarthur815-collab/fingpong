@@ -124,10 +124,12 @@ export class PoseTracker {
     if (!this.ok || v.readyState < 2) return null;
     const newFrame = v.currentTime !== this.lastVT;
     if (this.worker) {
-      if (newFrame && !this.busy) {
+      const now = performance.now();
+      // 폰 화면은 인식을 초당 15번으로 제한 (라켓은 폰 센서로 바로 움직이니, 남는 힘으로 화면을 빠르게)
+      if (newFrame && !this.busy && !(PHONE_DISPLAY && now - (this.lastStart || 0) < 66)) {
         this.lastVT = v.currentTime;
         this.busy = true;
-        const now = performance.now();
+        this.lastStart = now;
         const tCam = this._tCam(now);
         createImageBitmap(v).then((bmp) => {
           this.worker.postMessage({ type: 'frame', bmp, t: now, tCam }, [bmp]);

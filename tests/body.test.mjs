@@ -254,5 +254,27 @@ function accRun({ dur, accAt, wAt, cam = true }) {
   for (let k = 0; k < 30; k++, ms += 16) { step(ms, q0); still = still || h.detectToss(); }
   check('가만히 있으면 토스 안 함', !still);
 }
+// 11) 앞당겨 예측: 일정하게 돌 땐 화면 지연만큼 앞서고, 스윙이 멈출 땐 거의 안 넘어감
+{
+  const h = new HumanPlayer(0);
+  const link = { sample: null, open: true, queue: [], clock: { rtt: 4, samples: [] } };
+  const net = { sampleTime: (l, x = l.sample) => x.t };
+  // 0~0.2초: 초당 10rad로 돌다가, 0.2~0.3초: 0까지 감속, 이후 멈춤 (세운 폰을 좌우로 휘두름)
+  const ang = (t) => (t < 0.2 ? 10 * t : t < 0.3 ? 2 + 10 * (t - 0.2) - 50 * (t - 0.2) ** 2 : 2.5);
+  const om = (t) => (t < 0.2 ? 10 : t < 0.3 ? 10 - 100 * (t - 0.2) : 0);
+  const qOf = (t) => eulerToQuat((ang(t) * 180) / Math.PI, 90, 0);
+  h.calibrate({ q: qOf(0) });
+  h.lead = 0.04;
+  const err = (t) => { const d = quat.mul(h.qNow, quat.conj(h._phoneToGame(qOf(t + 0.04)))); return 2 * Math.acos(Math.min(1, Math.abs(d[3]))); };
+  let constErr = 0, overshoot = 0;
+  for (let ms = 0; ms <= 600; ms += 8) {
+    const t = ms / 1000;
+    if (ms % 16 === 0) { link.sample = { t: ms, q: qOf(t), w: [0, om(t), 0], recv: ms }; h.updatePhone(ms, link, net); } else h.updatePhone(ms, link, net);
+    if (t > 0.05 && t < 0.15) constErr = Math.max(constErr, err(t));
+    if (t >= 0.2) overshoot = Math.max(overshoot, err(t)); // 감속하는 동안 포함
+  }
+  check('예측: 일정하게 돌 때 앞섬', constErr < 0.03, `오차 ${f((constErr * 180) / Math.PI)}° (안 앞당기면 23°)`);
+  check('예측: 멈출 때 덜 넘어감', overshoot < 0.15, `최대 ${f((overshoot * 180) / Math.PI)}°`);
+}
 console.log(fails ? `${fails}개 실패` : '모두 통과');
 process.exit(fails ? 1 : 0);
