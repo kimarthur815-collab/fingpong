@@ -11,10 +11,10 @@
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ccircle cx=%2212%22 cy=%2212%22 r=%2210%22 fill=%22%23e5483b%22/%3E%3Crect x=%2219%22 y=%2219%22 width=%225%22 height=%2211%22 rx=%222%22 transform=%22rotate(-45 21 24)%22 fill=%22%23c9a06a%22/%3E%3Ccircle cx=%2226%22 cy=%227%22 r=%223%22 fill=%22%23fff%22/%3E%3C/svg%3E">
 <title>FINGPONG</title>
-<link rel="stylesheet" href="css/style.css?v=06cc39bc">
+<link rel="stylesheet" href="css/style.css?v=0ccb9125">
 <script src="vendor/peerjs.min.js"></script>
-<script type="importmap" id="vmap">{"imports": {"./js/ai-worker.js": "./js/ai-worker.js?v=06cc39bc", "./js/ai.js": "./js/ai.js?v=06cc39bc", "./js/avatar.js": "./js/avatar.js?v=06cc39bc", "./js/body.js": "./js/body.js?v=06cc39bc", "./js/device.js": "./js/device.js?v=06cc39bc", "./js/game.js": "./js/game.js?v=06cc39bc", "./js/main.js": "./js/main.js?v=06cc39bc", "./js/net.js": "./js/net.js?v=06cc39bc", "./js/phone.js": "./js/phone.js?v=06cc39bc", "./js/physics.js": "./js/physics.js?v=06cc39bc", "./js/pose-worker.js": "./js/pose-worker.js?v=06cc39bc", "./js/pose.js": "./js/pose.js?v=06cc39bc", "./js/records.js": "./js/records.js?v=06cc39bc", "./js/rules.js": "./js/rules.js?v=06cc39bc", "./js/scene.js": "./js/scene.js?v=06cc39bc", "./js/sfx.js": "./js/sfx.js?v=06cc39bc", "./vendor/mediapipe/vision_bundle.js": "./vendor/mediapipe/vision_bundle.js?v=06cc39bc", "./vendor/qrcode.js": "./vendor/qrcode.js?v=06cc39bc", "./vendor/three.min.js": "./vendor/three.min.js?v=06cc39bc"}}</script>
-<script type="module" src="js/main.js?v=06cc39bc"></script>
+<script type="importmap" id="vmap">{"imports": {"./js/ability.js": "./js/ability.js?v=0ccb9125", "./js/ai-worker.js": "./js/ai-worker.js?v=0ccb9125", "./js/ai.js": "./js/ai.js?v=0ccb9125", "./js/avatar.js": "./js/avatar.js?v=0ccb9125", "./js/body.js": "./js/body.js?v=0ccb9125", "./js/device.js": "./js/device.js?v=0ccb9125", "./js/game.js": "./js/game.js?v=0ccb9125", "./js/main.js": "./js/main.js?v=0ccb9125", "./js/net.js": "./js/net.js?v=0ccb9125", "./js/phone.js": "./js/phone.js?v=0ccb9125", "./js/physics.js": "./js/physics.js?v=0ccb9125", "./js/pose-worker.js": "./js/pose-worker.js?v=0ccb9125", "./js/pose.js": "./js/pose.js?v=0ccb9125", "./js/records.js": "./js/records.js?v=0ccb9125", "./js/rules.js": "./js/rules.js?v=0ccb9125", "./js/scene.js": "./js/scene.js?v=0ccb9125", "./js/sfx.js": "./js/sfx.js?v=0ccb9125", "./vendor/mediapipe/vision_bundle.js": "./vendor/mediapipe/vision_bundle.js?v=0ccb9125", "./vendor/qrcode.js": "./vendor/qrcode.js?v=0ccb9125", "./vendor/three.min.js": "./vendor/three.min.js?v=0ccb9125"}}</script>
+<script type="module" src="js/main.js?v=0ccb9125"></script>
 </head>
 <body>
 <canvas id="gl"></canvas>
@@ -25,6 +25,8 @@
     <div class="menu-wrap">
       <h1 class="logo">FING<span>PONG</span></h1>
       <p class="tag">폰이 라켓, 카메라가 내 몸</p>
+      <div class="mode-tabs"><button class="seg on" data-ab="0">일반 탁구</button><button class="seg" data-ab="1">능력 탁구</button></div>
+      <p class="tag small" id="abNote" hidden>3점마다 더 많이 잃은 쪽이 능력 카드 3장 중 1장을 골라요. 능력은 폰에서 눌러 써요.</p>
       <div class="menu-buttons">
         <button class="mbtn" data-mode="cpu"><b>혼자 하기</b><small>CPU와 대전</small></button>
         <button class="mbtn" data-mode="local"><b>둘이 하기</b><small>한 화면 앞에 나란히</small></button>
@@ -81,6 +83,9 @@
     <div class="score" id="score"></div>
     <div class="msg" id="msg"></div>
     <div class="warn" id="warn" hidden></div>
+    <div class="ab-hud" id="abHud0" hidden></div>
+    <div class="ab-hud right" id="abHud1" hidden></div>
+    <div class="draft" id="draftBox" hidden></div>
     <div class="edge-warn" id="edge0" hidden><span></span></div>
     <div class="edge-warn" id="edge1" hidden><span></span></div>
     <div class="split-line" id="splitLine" hidden></div>

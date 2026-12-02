@@ -10,7 +10,7 @@ function run(help, off) {
   const padP = [0, TABLE.H + 0.2, HL + 0.25];
   const padQ = quat.fromAxisAngle([0, 1, 0], Math.PI); // 면이 -z(상대 쪽)
   const human = { paddle: { p: padP, q: padQ, v: [0, 0, 0], w: [0, 0, 0] }, resetToss() {}, detectToss() { return null; }, ballInHand() { return null; } };
-  const g = new Game({ mode: 'local', humans: [human, human], planner: async () => null, help });
+  const g = new Game({ mode: 'local', humans: [human, { ...human, paddle: { ...human.paddle, p: [3, 0.5, -3] } }], planner: async () => null, help });
   g.state = 'play';
   const m = g.match;
   m.phase = 'rally'; m.toHit = 0; m.lastHitter = 1; m.bounced = true;

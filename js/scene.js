@@ -237,7 +237,33 @@ export class Scene3D {
     this.table = makeTable();
     scene.add(this.table);
     this.ball = makeBall();
+    this.ball.material.transparent = true;
     scene.add(this.ball);
+    // 능력 탁구 효과: 분신 공 2개, 불꽃 꼬리, 방어벽
+    this.decoys = [makeBall(), makeBall()];
+    for (const d of this.decoys) { d.visible = false; scene.add(d); }
+    const fireTex = canvasTex(64, 64, (x, w, h) => {
+      const g = x.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+      g.addColorStop(0, 'rgba(255,240,180,1)'); g.addColorStop(0.35, 'rgba(255,140,40,0.8)'); g.addColorStop(1, 'rgba(255,60,0,0)');
+      x.fillStyle = g; x.fillRect(0, 0, w, h);
+    });
+    this.trail = [];
+    this.trailPts = [];
+    for (let k = 0; k < 12; k++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: fireTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      sp.visible = false;
+      scene.add(sp);
+      this.trail.push(sp);
+    }
+    this.walls = [1, -1].map((side) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.9, 16, 10), new THREE.MeshBasicMaterial({ color: 0x4fc3ff, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }));
+      const edge = new THREE.LineSegments(new THREE.WireframeGeometry(m.geometry), new THREE.LineBasicMaterial({ color: 0x8fdcff, transparent: true, opacity: 0.35 }));
+      m.add(edge);
+      m.position.set(0, 0.35 + 0.95, side * (HL + 0.3));
+      m.visible = false;
+      scene.add(m);
+      return m;
+    });
     this.paddles = [makePaddle(), makePaddle()];
     scene.add(...this.paddles);
     this.avatars = PLAYER_COLORS.map((c) => new Mannequin(c.body, c.joint));
@@ -346,6 +372,33 @@ export class Scene3D {
       }
     }
   }
+  // 능력 효과: opacity(투명 공), fire(불꽃 꼬리), decoys(분신 공 위치 2개)
+  setBallFx(fx) {
+    const op = fx ? fx.opacity : 1;
+    this.ball.material.opacity = op;
+    this.ball.castShadow = op > 0.5;
+    this.decoys.forEach((d, k) => {
+      const p = fx && fx.decoys && fx.decoys[k];
+      d.visible = !!p;
+      if (p) { d.position.set(p[0], p[1], p[2]); d.quaternion.copy(this.ball.quaternion); }
+    });
+    const fire = fx && fx.fire && this.ball.visible;
+    if (!fire) { this.trailPts = []; for (const t of this.trail) t.visible = false; return; }
+    this.trailPts.unshift(this.ball.position.clone());
+    if (this.trailPts.length > this.trail.length) this.trailPts.pop();
+    this.trail.forEach((t, k) => {
+      const p = this.trailPts[k];
+      t.visible = !!p;
+      if (!p) return;
+      const u = k / this.trail.length;
+      t.position.copy(p);
+      const sc = 0.14 * (1 - u * 0.7);
+      t.scale.set(sc, sc, 1);
+      t.material.opacity = 0.9 * (1 - u);
+    });
+  }
+  setPaddleScale(i, k) { this.paddles[i].scale.setScalar(k); }
+  setWall(i, on) { this.walls[i].visible = on; }
   // 플레이어 i 뒤에서 보는 3인칭 카메라
   _followCam(i, rootX, dt) {
     const side = i === 0 ? 1 : -1;

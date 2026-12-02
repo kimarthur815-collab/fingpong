@@ -122,6 +122,7 @@ function onMsg(d) {
     return;
   }
   if (d.type === 'replay') { $('skip').hidden = !d.on; return; }
+  if (d.type === 'abil') { showAbil(d.view); return; }
   if (d.type === 'screen') {
     $('check').hidden = d.screen !== 'check';
     $('game').hidden = d.screen !== 'game';
@@ -130,6 +131,38 @@ function onMsg(d) {
     $('score').textContent = `${d.score[0]} : ${d.score[1]}`;
   } else if (d.type === 'info') {
     $('sub').textContent = d.text || '';
+  }
+}
+
+// 능력 탁구: 가진 능력 버튼(누르면 다음 타구에 적용) + 카드 고르기
+let abilSig = '';
+function showAbil(v) {
+  const box = $('abil');
+  box.hidden = !v;
+  $('draft').hidden = !(v && v.pick);
+  if (!v) return;
+  const sig = JSON.stringify(v);
+  if (sig === abilSig) return;
+  abilSig = sig;
+  box.innerHTML = v.owned.length ? '' : '<div class="hint" style="grid-column:1/-1;text-align:center">능력은 3점마다 더 많이 잃은 쪽이 골라요</div>';
+  for (const o of v.owned) {
+    const b = document.createElement('button');
+    b.className = `ab ${o.kind} ${v.armed === o.id ? 'on' : ''}`;
+    b.disabled = o.cd > 0;
+    b.innerHTML = `${o.name}<small>${o.cd > 0 ? `${o.cd}점 뒤에` : v.armed === o.id ? (o.kind === 'atk' ? '다음 타구에 발동' : '켜짐') : '누르면 켜기'}</small>`;
+    b.onclick = () => { if (net) net.send({ type: 'arm', id: o.id }); if (navigator.vibrate) navigator.vibrate(20); };
+    box.appendChild(b);
+  }
+  if (v.pick) {
+    const c = $('cards');
+    c.innerHTML = '';
+    for (const k of v.pick) {
+      const b = document.createElement('button');
+      b.className = `pick ${k.kind}`;
+      b.innerHTML = `<b>${k.name}</b><span>${k.kind === 'atk' ? '공격' : '방어'} · ${k.desc}</span>`;
+      b.onclick = () => { if (net) net.send({ type: 'pick', id: k.id }); $('draft').hidden = true; };
+      c.appendChild(b);
+    }
   }
 }
 

@@ -34,10 +34,26 @@
   #score { text-align:center; font-size:44px; font-weight:800; letter-spacing:.06em; }
   #game[hidden], #check[hidden], #start[hidden], #main[hidden], #skip[hidden] { display:none; }
   #skip { margin: 8px 0 14px; }
+  /* 능력 탁구 */
+  #abil[hidden], #draft[hidden] { display:none; }
+  #abil { display:grid; grid-template-columns: 1fr 1fr; gap:10px; }
+  .ab { font:inherit; font-weight:700; font-size:17px; border-radius:16px; border:2px solid var(--bd); background:var(--card); color:#fff;
+    padding:16px 8px; min-height:76px; }
+  .ab small { display:block; font-weight:500; font-size:12px; color:var(--mut); margin-top:2px; }
+  .ab.atk { border-color:#7a3a2a; } .ab.def { border-color:#2a4a7a; }
+  .ab.on { background:var(--ac); border-color:#fff; } .ab.on small { color:#fff; }
+  .ab.def.on { background:#2f6fd0; }
+  .ab:disabled { opacity:.38; }
+  #draft { position:fixed; inset:0; background:rgba(8,10,14,.96); z-index:5; display:flex; flex-direction:column; gap:12px;
+    padding: calc(20px + env(safe-area-inset-top)) 18px calc(20px + env(safe-area-inset-bottom)); }
+  #draft h2 { margin:0 0 4px; font-size:22px; }
+  .pick { font:inherit; text-align:left; border-radius:18px; border:2px solid var(--bd); background:var(--card); color:#fff; padding:16px; flex:1; }
+  .pick b { font-size:22px; display:block; } .pick span { color:var(--mut); font-size:15px; }
+  .pick.atk b { color:#ff8a65; } .pick.def b { color:#7fb2ff; }
 </style>
 <script src="vendor/peerjs.min.js"></script>
-<script type="importmap" id="vmap">{"imports": {"./js/ai-worker.js": "./js/ai-worker.js?v=06cc39bc", "./js/ai.js": "./js/ai.js?v=06cc39bc", "./js/avatar.js": "./js/avatar.js?v=06cc39bc", "./js/body.js": "./js/body.js?v=06cc39bc", "./js/device.js": "./js/device.js?v=06cc39bc", "./js/game.js": "./js/game.js?v=06cc39bc", "./js/main.js": "./js/main.js?v=06cc39bc", "./js/net.js": "./js/net.js?v=06cc39bc", "./js/phone.js": "./js/phone.js?v=06cc39bc", "./js/physics.js": "./js/physics.js?v=06cc39bc", "./js/pose-worker.js": "./js/pose-worker.js?v=06cc39bc", "./js/pose.js": "./js/pose.js?v=06cc39bc", "./js/records.js": "./js/records.js?v=06cc39bc", "./js/rules.js": "./js/rules.js?v=06cc39bc", "./js/scene.js": "./js/scene.js?v=06cc39bc", "./js/sfx.js": "./js/sfx.js?v=06cc39bc", "./vendor/mediapipe/vision_bundle.js": "./vendor/mediapipe/vision_bundle.js?v=06cc39bc", "./vendor/qrcode.js": "./vendor/qrcode.js?v=06cc39bc", "./vendor/three.min.js": "./vendor/three.min.js?v=06cc39bc"}}</script>
-<script type="module" src="js/phone.js?v=06cc39bc"></script>
+<script type="importmap" id="vmap">{"imports": {"./js/ability.js": "./js/ability.js?v=0ccb9125", "./js/ai-worker.js": "./js/ai-worker.js?v=0ccb9125", "./js/ai.js": "./js/ai.js?v=0ccb9125", "./js/avatar.js": "./js/avatar.js?v=0ccb9125", "./js/body.js": "./js/body.js?v=0ccb9125", "./js/device.js": "./js/device.js?v=0ccb9125", "./js/game.js": "./js/game.js?v=0ccb9125", "./js/main.js": "./js/main.js?v=0ccb9125", "./js/net.js": "./js/net.js?v=0ccb9125", "./js/phone.js": "./js/phone.js?v=0ccb9125", "./js/physics.js": "./js/physics.js?v=0ccb9125", "./js/pose-worker.js": "./js/pose-worker.js?v=0ccb9125", "./js/pose.js": "./js/pose.js?v=0ccb9125", "./js/records.js": "./js/records.js?v=0ccb9125", "./js/rules.js": "./js/rules.js?v=0ccb9125", "./js/scene.js": "./js/scene.js?v=0ccb9125", "./js/sfx.js": "./js/sfx.js?v=0ccb9125", "./vendor/mediapipe/vision_bundle.js": "./vendor/mediapipe/vision_bundle.js?v=0ccb9125", "./vendor/qrcode.js": "./vendor/qrcode.js?v=0ccb9125", "./vendor/three.min.js": "./vendor/three.min.js?v=0ccb9125"}}</script>
+<script type="module" src="js/phone.js?v=0ccb9125"></script>
 </head>
 <body>
 <main>
@@ -61,11 +77,13 @@
     </div>
     <div id="game" hidden>
       <div id="score">0 : 0</div>
+      <div id="abil" hidden></div>
       <button id="skip" class="big" hidden>리플레이 건너뛰기</button>
       <p class="hint" style="text-align:center">라켓이 틀어졌으면 똑바로 세우고 누르세요</p>
       <button id="calib2" class="big alt">영점 다시 맞추기</button>
     </div>
   </section>
 </main>
+<div id="draft" hidden><h2>능력 한 장 고르기</h2><div class="hint">3점 중 더 많이 잃어서 고를 수 있어요</div><div id="cards" style="display:flex;flex-direction:column;gap:12px;flex:1"></div></div>
 </body>
 </html>

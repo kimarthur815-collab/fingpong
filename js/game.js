@@ -5,7 +5,8 @@
 //  - 공을 친 쪽이 '타구 이벤트(시각, 친 직후 공 상태)'를 보내고, 받은 쪽은 그 시각부터 따라잡아 계산한다.
 //    → 내 쪽으로 오는 공은 내 화면에서 지연 없이 칠 수 있다.
 //  - 판정은 "다음에 쳐야 할 사람"의 화면이 한다(토스 중엔 서버). 판정 결과만 보내서 점수를 맞춘다.
-import { World, makePaddle, setPaddlePose, teleportPaddle, predict, v3, quat, TABLE } from './physics.js';
+import { World, makePaddle, setPaddlePose, teleportPaddle, predict, v3, quat, TABLE, PADDLE } from './physics.js';
+import { ABIL, SLOW_SCALE, PICK_TIME, CPU_USE, applyAttack, decoys, wallReturn, draw3 } from './ability.js';
 import { Match, SIDE } from './rules.js';
 import { CpuPlayer, LEVELS } from './ai.js';
 import { proceduralJoints, JOINTS } from './body.js';
@@ -22,7 +23,7 @@ export const HELP = {
 const POINT_PAUSE = 1.8;
 
 export class Game {
-  constructor({ mode, humans, net, localIndex = 0, planner, firstServer = 0, onEvent, bestOf = 1, level = 'normal', help = 'strong' }) {
+  constructor({ mode, humans, net, localIndex = 0, planner, firstServer = 0, onEvent, bestOf = 1, level = 'normal', help = 'strong', ability = false }) {
     this.help = HELP[help] || HELP.strong;
     this.speed = this.help.speed;
     this.mode = mode;
@@ -54,7 +55,16 @@ export class Game {
     this.planToken = 0;
     this.streamTimer = 0;
     this.lastBallHand = null;
+    this.timeScale = 1; // 능력 '시간 느리게'
+    this.fx = null; // 공격 능력 그리기용 {kind, by, t0, decoys, ghost}
+    // 능력 탁구 상태
+    this.ab = ability ? {
+      owned: [[], []], armed: [null, null],
+      giant: [false, false], shrink: [false, false], wall: [false, false],
+      slowOn: false, slowBy: -1, last3: [], pick: null, remotePick: null, ver: 0,
+    } : null;
   }
+  get effSpeed() { return this.speed * this.timeScale; }
   get online() { return this.mode === 'online'; }
   get localIndex() { return this.local[0]; }
   sharedNow(now) { return this.online && this.net.remote && this.net.remote.guest ? now + this.net.remote.clock.offset : now; }
@@ -89,6 +99,7 @@ export class Game {
       this.humans[s].resetToss();
     }
     if (this.cpu && s !== 1) this.cpu.ready();
+    if (this.ab && this.cpu) this._cpuAbility();
     this._say(this._serveMsg());
     this.onEvent({ type: 'rally', server: s, score: m.score.slice() });
   }
@@ -104,7 +115,8 @@ export class Game {
   update(now, dtReal) {
     const W = this.world;
     this.now = now;
-    const dt = dtReal * this.speed; // 게임 속 시간
+    const dt = dtReal * this.effSpeed; // 게임 속 시간
+    if (this.ab) this._padSizes();
     // 라켓
     for (const i of [0, 1]) {
       if (this.kind[i] === 'human') {
@@ -134,6 +146,14 @@ export class Game {
       else if (this.timer <= 0) this._finishPoint();
       return;
     }
+    if (this.state === 'pick') {
+      const pk = this.ab.pick;
+      if (pk && pk.cards && !pk.done && this.kind[pk.who] !== 'remote') {
+        pk.timer -= dtReal;
+        if (pk.timer <= 0) this.abPick(pk.who, pk.cards[Math.floor(Math.random() * pk.cards.length)]);
+      }
+      return;
+    }
     if (this.state === 'replay') {
       const r = this.replay;
       r.t += dtReal * r.speed;
@@ -144,12 +164,15 @@ export class Game {
     const m = this.match;
     if (m.phase === 'hold') this._serveHold(dt);
     this._magnet(dt);
+    const wallEv = this._wall(dt);
     const events = W.step(dt);
+    if (wallEv) events.unshift(wallEv);
     this._sounds(events);
     let res = null;
     for (const e of events) {
       if (e.type === 'paddle') {
         const who = e.id === 'p0' ? 0 : 1;
+        if (this.ab) this._abHit(who, e, m.phase === 'toss');
         const power = Math.abs(v3.dot(v3.sub(e.vin, e.vpaddle), e.n)); // 라켓에 부딪힌 속도
         this._countHit(v3.len(e.vout));
         this.onEvent({ type: 'hit', who, p: e.p, power, speed: v3.len(e.vout), spin: v3.len(e.wout) / (2 * Math.PI) });
@@ -197,6 +220,23 @@ export class Game {
     this.replayWanted = false;
     this.onEvent({ type: 'replay', on: false });
     const m = this.match;
+    // 능력 카드 고르기가 남았으면 먼저
+    const pk = this.ab && this.ab.pick;
+    if (pk) {
+      if (!pk.done) {
+        if (this.state !== 'pick') {
+          this.state = 'pick';
+          this._say(this.kind[pk.who] === 'remote' ? '상대가 능력을 고르는 중' : `${pk.who + 1}P 능력 고르기 — 폰에서 한 장 고르세요`);
+          this.ab.ver++;
+          this.onEvent({ type: 'draft', who: pk.who, cards: pk.cards });
+        }
+        return;
+      }
+      this.ab.owned[pk.who].push({ id: pk.done, cd: 0 });
+      this.ab.pick = null;
+      this.ab.ver++;
+      this.onEvent({ type: 'picked', who: pk.who, id: pk.done });
+    }
     if (m.over) {
       this.state = 'over';
       this.onEvent({ type: 'over', winner: m.winner, score: m.score.slice(), games: m.games.slice() });
@@ -252,6 +292,7 @@ export class Game {
   }
   _sounds(events) {
     for (const e of events) {
+      if (this.fx && this.fx.ghost && e.type === 'table' && e.top && e.side === -SIDE[this.fx.by]) this.fx.ghost = false;
       if (e.type === 'table' && e.top) this.onEvent({ type: 'bounce', p: e.p, speed: Math.abs(e.vin[1]) });
       else if (e.type === 'floor') this.onEvent({ type: 'floor', speed: Math.abs(e.vin[1]) });
       else if (e.type === 'net') this.onEvent({ type: 'net', speed: v3.len(e.vin) });
@@ -269,7 +310,7 @@ export class Game {
       const t0 = this.world.t;
       const b = this.world.ball;
       this.planner('return', {
-        ball: { p: b.p.slice(), v: b.v.slice(), w: b.w.slice() }, side: this.cpu.side, body: this.cpu.body.slice(), level: this.cpu.level,
+        ball: { p: b.p.slice(), v: b.v.slice(), w: b.w.slice() }, side: this.cpu.side, body: this.cpu.body.slice(), level: this._cpuLevel(other),
       }).then((r) => { if (tok === this.planToken) this.cpu.applyPlan(r, t0); });
     }
   }
@@ -280,6 +321,8 @@ export class Game {
       this._say(`${res.reason} — ${who} 득점`, 1.5);
     }
     this.pointT = this.world.t;
+    if (this.ab && !res.let) this._abPoint(res.point);
+    else if (this.ab) this._abEndRally();
     // 멋진 포인트: 6타 이상 랠리이거나 마지막 공이 54km/h(15m/s) 이상 (임시 기준)
     const great = !res.let && (this.rallyHits >= 6 || this.lastHitSpeed >= 15);
     this.replayWanted = great;
@@ -323,8 +366,8 @@ export class Game {
     if (send && this.online) this.net.remote.send('toss', { T: this.sharedNow(this.now), p, v });
   }
   _sendHit(e, now, W) {
-    const tLocal = now + ((e.t - W.t) * 1000) / this.speed;
-    this.net.remote.send('hit', { T: this.sharedNow(tLocal), by: e.id === 'p0' ? 0 : 1, p: e.p, v: e.vout, w: e.wout, vin: e.vin, win: e.win });
+    const tLocal = now + ((e.t - W.t) * 1000) / this.effSpeed;
+    this.net.remote.send('hit', { T: this.sharedNow(tLocal), by: e.id === 'p0' ? 0 : 1, p: e.p, v: e.vout, w: e.wout, vin: e.vin, win: e.win, fx: e.fx || null });
   }
 
   // ---------- 온라인 ----------
@@ -336,7 +379,8 @@ export class Game {
     }
     if (this.state === 'over') return;
     const W = this.world;
-    if ((d.type === 'toss' || d.type === 'hit') && (this.state === 'point' || this.state === 'replay')) this._finishPoint(); // 상대가 먼저 다음 서브를 시작함
+    if (d.type === 'abil') { this._abRemote(d); return; }
+    if ((d.type === 'toss' || d.type === 'hit') && (this.state === 'point' || this.state === 'replay' || this.state === 'pick')) this._finishPoint(); // 상대가 먼저 다음 서브를 시작함
     if (d.type === 'toss') {
       if (this.match.phase !== 'hold') return;
       this._catchUp(d.T, d.p, d.v, [0, 0, 0], now);
@@ -345,6 +389,7 @@ export class Game {
     } else if (d.type === 'hit') {
       const ev = this._catchUp(d.T, d.p, d.v, d.w, now);
       const e = { type: 'paddle', id: 'p' + d.by, p: d.p, vin: d.vin, win: d.win, vout: d.v, wout: d.w };
+      if (this.ab) this._abHit(d.by, e, false, d.fx || null, true);
       this._countHit(v3.len(d.v));
       // 반발 후 속도 변화 ≈ (1+반발계수) × 부딪힌 속도
       this.onEvent({ type: 'hit', who: d.by, p: d.p, power: v3.len(v3.sub(d.v, d.vin)) / 1.75, speed: v3.len(d.v), spin: v3.len(d.w) / (2 * Math.PI) });
@@ -369,7 +414,7 @@ export class Game {
   }
   // 상대가 보낸 공 상태(T 시각)에서 지금까지 계산
   _catchUp(T, p, v, w, now) {
-    const age = Math.max(0, Math.min(0.5, (now - this.sharedToLocal(T)) / 1000)) * this.speed;
+    const age = Math.max(0, Math.min(0.5, (now - this.sharedToLocal(T)) / 1000)) * this.effSpeed;
     const W = this.world;
     W.live = true;
     if (age < 0.002) { W.setBall(p, v, w); return []; }
@@ -411,6 +456,162 @@ export class Game {
     this.remoteView = { joints, paddle: { p: P.slice(0, 3), q: q.map((x) => x / ql) }, bh: (b.bh || a.bh) || null };
     const ri = 1 - me;
     teleportPaddle(this.pads[ri], this.remoteView.paddle.p, this.remoteView.paddle.q);
+  }
+
+  // ---------- 능력 탁구 ----------
+  // 라켓 판정 크기: 거대 2배, 작게 0.6배 (도움 판정 확장 포함해서)
+  _padSizes() {
+    const ab = this.ab;
+    this.pads.forEach((pd, i) => {
+      const base = this.kind[i] === 'human' ? this.help.margin : 0;
+      const k = this.padScale(i);
+      pd.margin = k * (PADDLE.ax + base) - PADDLE.ax;
+    });
+  }
+  padScale(i) { const ab = this.ab; return !ab ? 1 : ab.giant[i] ? 2 : ab.shrink[i] ? 0.6 : 1; }
+  _cpuLevel(i) {
+    const L = this.cpu.level;
+    if (!this.ab || !this.ab.shrink[i]) return L;
+    return { ...L, angleNoise: L.angleNoise * 2.5, timeNoise: L.timeNoise * 2.5 + 0.006, speedNoise: L.speedNoise * 2 }; // 작아진 라켓 = 빗맞기 쉬움
+  }
+  _defSet(i, id, on) {
+    const ab = this.ab;
+    if (id === 'giant') ab.giant[i] = on;
+    else if (id === 'shrink') ab.shrink[1 - i] = on;
+    else if (id === 'wall') ab.wall[i] = on;
+  }
+  // 폰에서 누름: 켜기/끄기 (이미 발동한 것은 못 끔)
+  abArm(i, id) {
+    const ab = this.ab;
+    if (!ab || this.kind[i] === 'remote') return;
+    const o = ab.owned[i].find((x) => x.id === id);
+    if (!o || o.cd > 0) return;
+    this._abSet(i, ab.armed[i] === id ? null : id);
+  }
+  _abSet(i, id, fromRemote = false) {
+    const ab = this.ab;
+    if (ab.armed[i]) this._defSet(i, ab.armed[i], false);
+    ab.armed[i] = id;
+    if (id) this._defSet(i, id, true);
+    ab.ver++;
+    if (id) this.onEvent({ type: 'arm', who: i, id });
+    if (this.online && !fromRemote && this.net.remote) this.net.remote.send('abil', { k: 'arm', who: i, id });
+  }
+  _consume(i) {
+    const ab = this.ab;
+    const id = ab.armed[i];
+    if (!id) return;
+    this._defSet(i, id, false);
+    ab.armed[i] = null;
+    const o = ab.owned[i].find((x) => x.id === id);
+    if (o) o.cd = ABIL[id].cd;
+    ab.ver++;
+  }
+  _endSlow() { const ab = this.ab; ab.slowOn = false; ab.slowBy = -1; this.timeScale = 1; }
+  // 타구마다: 공격 능력 적용, 방어 능력 발동/소모
+  _abHit(who, e, isServe, remoteFx = null, isRemote = false) {
+    const ab = this.ab, other = 1 - who, W = this.world;
+    this.fx = null;
+    if (ab.slowOn && ab.slowBy === who) this._endSlow(); // 느려진 공을 받아 침
+    if (ab.armed[other] === 'slow') { ab.slowOn = true; ab.slowBy = other; this.timeScale = SLOW_SCALE; this._consume(other); this.onEvent({ type: 'fx', id: 'slow', who: other }); }
+    if (ab.armed[who] === 'giant') this._consume(who);
+    if (ab.armed[other] === 'shrink') this._consume(other);
+    let fx = remoteFx;
+    if (e.wall) fx = 'wall';
+    const id = ab.armed[who];
+    if (!isRemote && !e.wall && id && ABIL[id].kind === 'atk' && !isServe) {
+      if (id === 'fire' || id === 'curve') {
+        const nb = applyAttack(id, { p: W.ball.p, v: W.ball.v, w: W.ball.w }, SIDE[who]);
+        W.ball.v = nb.v; W.ball.w = nb.w;
+        e.p = W.ball.p.slice(); e.vout = nb.v.slice(); e.wout = nb.w.slice(); e.t = W.t;
+      }
+      fx = id;
+      this._consume(who);
+    } else if (remoteFx && ab.armed[who] === remoteFx) this._consume(who);
+    if (fx === 'wall' && ab.wall[who]) this._consume(who);
+    e.fx = fx;
+    if (fx && fx !== 'wall') {
+      const b = { p: e.p, v: e.vout, w: e.wout };
+      this.fx = { kind: fx, by: who, t0: W.t, decoys: fx === 'clone' ? decoys(b) : null, ghost: fx === 'ghost' };
+    }
+    if (fx) this.onEvent({ type: 'fx', id: fx, who, p: e.p });
+  }
+  // 방어벽: 내가 놓친 공(내 코트에 바운드 후)이 내 쪽 끝 30cm 뒤를 지나면 대신 넘김
+  _wall(dt) {
+    const ab = this.ab, m = this.match, W = this.world, b = W.ball;
+    if (!ab || !W.live || !(m.phase === 'rally' || m.phase === 'serve') || !m.bounced) return null;
+    const i = m.toHit;
+    if (i < 0 || !ab.wall[i] || this.kind[i] === 'remote') return null;
+    const side = SIDE[i], zw = side * (HL + 0.3);
+    const z1 = b.p[2] + b.v[2] * dt;
+    if (!((b.p[2] - zw) * side < 0 && (z1 - zw) * side >= 0) || b.p[1] < 0.3) return null;
+    const p = v3.add(b.p, v3.mul(b.v, (zw - b.p[2]) / b.v[2]));
+    const vin = b.v.slice(), win = b.w.slice();
+    const v = wallReturn(p, side);
+    W.setBall(p, v, [0, 0, 0]);
+    return { type: 'paddle', id: 'p' + i, t: W.t, p, n: [0, 0, -side], vin, win, vout: v.slice(), wout: [0, 0, 0], vpaddle: [0, 0, 0], wall: true };
+  }
+  _abEndRally() {
+    const ab = this.ab;
+    this._endSlow();
+    this.fx = null;
+    for (const i of [0, 1]) if (['giant', 'shrink', 'wall'].includes(ab.armed[i])) this._consume(i);
+  }
+  _abPoint(winner) {
+    const ab = this.ab;
+    for (const o of [...ab.owned[0], ...ab.owned[1]]) if (o.cd > 0) o.cd--;
+    this._abEndRally();
+    ab.ver++;
+    ab.last3.push(winner);
+    if (ab.last3.length < 3) return;
+    const w0 = ab.last3.filter((x) => x === 0).length;
+    ab.last3 = [];
+    if (this.match.winner >= 0) return;
+    const who = w0 >= 2 ? 1 : 0; // 3점 중 더 많이 잃은 사람
+    if (this.kind[who] === 'remote') {
+      ab.pick = { who, cards: null, done: null, timer: PICK_TIME };
+      if (ab.remotePick && ab.remotePick.who === who) { ab.pick.done = ab.remotePick.id; ab.remotePick = null; }
+      return;
+    }
+    const cards = draw3(ab.owned[who]);
+    if (!cards.length) return;
+    ab.pick = { who, cards, done: null, timer: PICK_TIME };
+    if (this.kind[who] === 'cpu') ab.pick.done = cards[Math.floor(Math.random() * cards.length)];
+  }
+  abPick(i, id, fromRemote = false) {
+    const ab = this.ab;
+    if (!ab) return;
+    const pk = ab.pick;
+    if (!pk || pk.who !== i || pk.done) {
+      if (fromRemote) ab.remotePick = { who: i, id }; // 아직 그 점수를 처리하기 전
+      return;
+    }
+    if (!fromRemote && !(pk.cards || []).includes(id)) return;
+    pk.done = id;
+    if (this.online && !fromRemote && this.net.remote) this.net.remote.send('abil', { k: 'pick', who: i, id });
+    if (this.state === 'pick') { this.state = 'point'; this._finishPoint(); }
+  }
+  _abRemote(d) {
+    if (!this.ab || !ABIL[d.id] && d.id !== null) return;
+    if (d.k === 'arm') this._abSet(d.who, d.id, true);
+    else if (d.k === 'pick') this.abPick(d.who, d.id, true);
+  }
+  _cpuAbility() {
+    const ab = this.ab;
+    if (ab.armed[1] || Math.random() > CPU_USE) return;
+    const ready = ab.owned[1].filter((o) => o.cd === 0);
+    if (ready.length) this._abSet(1, ready[Math.floor(Math.random() * ready.length)].id);
+  }
+  // 폰에 보낼 능력 상태
+  abView(i) {
+    const ab = this.ab;
+    if (!ab) return null;
+    const pk = ab.pick && ab.pick.who === i && !ab.pick.done && this.state === 'pick' ? ab.pick.cards : null;
+    return {
+      owned: ab.owned[i].map((o) => ({ id: o.id, name: ABIL[o.id].name, kind: ABIL[o.id].kind, cd: o.cd, desc: ABIL[o.id].desc })),
+      armed: ab.armed[i],
+      pick: pk && pk.map((id) => ({ id, name: ABIL[id].name, kind: ABIL[id].kind, desc: ABIL[id].desc })),
+    };
   }
 
   // ---------- 그리기용 상태 ----------

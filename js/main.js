@@ -10,6 +10,7 @@ import qrcode from '../vendor/qrcode.js';
 import { PHONE_DISPLAY, autoFullscreen } from './device.js';
 import { Sfx } from './sfx.js';
 import { Records } from './records.js';
+import { ABIL } from './ability.js';
 
 const $ = (s) => document.querySelector(s);
 const HL = TABLE.L / 2;
@@ -30,9 +31,9 @@ const app = {
 };
 window.__fingpong = { app, humans, net, tracker, scene3d }; // 테스트용
 // 경기 설정 (마지막 선택을 기억)
-app.settings = (() => { const d = { level: 'normal', bestOf: 1, help: 'strong' }; try { return { ...d, ...JSON.parse(localStorage.getItem('fingpong-settings') || '{}') }; } catch (e) { return d; } })();
+app.settings = (() => { const d = { level: 'normal', bestOf: 1, help: 'strong', ability: false }; try { return { ...d, ...JSON.parse(localStorage.getItem('fingpong-settings') || '{}') }; } catch (e) { return d; } })();
 const HELP_NAME = { strong: '강', weak: '약', off: '끔' };
-const shared = () => ({ bestOf: app.settings.bestOf, help: app.settings.help }); // 온라인에서 방장이 정하는 값
+const shared = () => ({ bestOf: app.settings.bestOf, help: app.settings.help, ability: app.settings.ability }); // 온라인에서 방장이 정하는 값
 function saveSettings() { try { localStorage.setItem('fingpong-settings', JSON.stringify(app.settings)); } catch (e) { /* */ } }
 const LEVEL_KO = { easy: '쉬움', normal: '보통', hard: '어려움' };
 
@@ -99,11 +100,22 @@ function showRecords() {
     <table class="rec">
       ${row('CPU 쉬움', 'cpu-easy')}${row('CPU 보통', 'cpu-normal')}${row('CPU 어려움', 'cpu-hard')}
       ${row('둘이 하기', 'local', ' (1P 승)', ' (2P 승)')}${row('온라인', 'online')}
+      ${row('능력 · CPU 쉬움', 'cpu-easy-ab')}${row('능력 · CPU 보통', 'cpu-normal-ab')}${row('능력 · CPU 어려움', 'cpu-hard-ab')}
+      ${row('능력 · 둘이 하기', 'local-ab', ' (1P 승)', ' (2P 승)')}${row('능력 · 온라인', 'online-ab')}
       <tr><td>최고 타구 속도</td><td>${best(r.speed, 'km/h')}</td></tr>
       <tr><td>최고 회전수</td><td>${best(r.spin, 'rpm')}</td></tr>
       <tr><td>최장 랠리</td><td>${best(r.rally, '타')}</td></tr>
     </table>`;
 }
+// 메뉴: 일반 / 능력 탁구
+function syncMenuTabs() {
+  document.querySelectorAll('[data-ab]').forEach((b) => b.classList.toggle('on', (b.dataset.ab === '1') === !!app.settings.ability));
+  $('#abNote').hidden = !app.settings.ability;
+}
+document.querySelectorAll('[data-ab]').forEach((b) => {
+  b.onclick = () => { app.settings.ability = b.dataset.ab === '1'; saveSettings(); syncMenuTabs(); };
+});
+syncMenuTabs();
 document.querySelectorAll('.mbtn').forEach((b) => {
   b.onclick = () => {
     const mode = b.dataset.mode;
@@ -140,8 +152,8 @@ net.on('remote-lost', () => {
 });
 net.on('remote-msg', (d) => {
   if (d.type === 'ready') app.remoteReady = !!d.ready;
-  else if (d.type === 'start') { if (d.bestOf) app.remoteBestOf = d.bestOf; if (d.help) app.remoteHelp = d.help; startGame(d.firstServer || 0, d.bestOf); }
-  else if (d.type === 'settings') { app.remoteBestOf = d.bestOf; app.remoteHelp = d.help || 'strong'; if (app.screen === 'prep') buildPrepCards(); }
+  else if (d.type === 'start') { if (d.bestOf) app.remoteBestOf = d.bestOf; if (d.help) app.remoteHelp = d.help; app.remoteAbility = !!d.ability; startGame(d.firstServer || 0, d.bestOf); }
+  else if (d.type === 'settings') { app.remoteBestOf = d.bestOf; app.remoteHelp = d.help || 'strong'; app.remoteAbility = !!d.ability; if (app.screen === 'prep') buildPrepCards(); }
   else if (app.game) app.game.onRemote(d, performance.now());
 });
 
@@ -150,6 +162,7 @@ const slotOf = (i) => app.local.indexOf(i);
 function sendPhones(msg) { for (const slot of net.phones.keys()) net.sendPhone(slot, msg); }
 net.on('phone', (slot) => {
   net.sendPhone(slot, { type: 'screen', screen: app.screen === 'hud' || app.screen === 'over' ? 'game' : 'check' });
+  app.abVer = -1; // 다시 연결된 폰에도 능력 상태 보내기
   if (app.game) net.sendPhone(slot, { type: 'score', score: app.game.match.score });
 });
 net.on('phone-lost', (slot) => {
@@ -164,7 +177,7 @@ net.on('phone-msg', (slot, d) => {
   if (d.type === 'calib') {
     const ok = h.calibrate(link && link.sample);
     net.sendPhone(slot, { type: 'info', text: ok ? '영점을 맞췄어요' : '폰을 똑바로 세운 채로 다시 눌러 주세요' });
-  } else if (d.type === 'skip') { if (app.game) app.game.skipReplay(); } else if (d.type === 'hand') h.hand = d.hand === 'L' ? 'L' : 'R';
+  } else if (d.type === 'skip') { if (app.game) app.game.skipReplay(); } else if (d.type === 'arm') { if (app.game) app.game.abArm(i, d.id); } else if (d.type === 'pick') { if (app.game) app.game.abPick(i, d.id); } else if (d.type === 'hand') h.hand = d.hand === 'L' ? 'L' : 'R';
   else if (d.type === 'ready') h.readyFlag = !!d.ready;
 });
 
@@ -209,8 +222,10 @@ function settingsRows() {
   if (app.mode === 'online' && net.remote && net.remote.guest) {
     h += `<div class="view-row"><span class="muted">경기 길이</span><span>${app.remoteBestOf || 1}게임 <small class="muted">(방장이 정해요)</small></span></div>`;
     h += `<div class="view-row"><span class="muted">도움</span><span>${HELP_NAME[app.remoteHelp || 'strong']} <small class="muted">(방장이 정해요)</small></span></div>`;
+    h += `<div class="view-row"><span class="muted">종류</span><span>${app.remoteAbility ? '능력 탁구' : '일반 탁구'} <small class="muted">(방장이 정해요)</small></span></div>`;
   } else {
     h += `<div class="view-row"><span class="muted">경기 길이</span>${seg('bestOf', 1, '1게임')}${seg('bestOf', 3, '3게임')}${seg('bestOf', 5, '5게임')}</div>`;
+    h += `<div class="view-row"><span class="muted">종류</span>${seg('ability', false, '일반 탁구')}${seg('ability', true, '능력 탁구')}</div>`;
     h += `<div class="view-row" title="강: 게임 속도 0.8배 + 판정 넓게 + 라켓 20cm 안 공 끌어당김 / 약: 0.9배 + 조금 / 끔: 실제 그대로"><span class="muted">도움</span>${seg('help', 'strong', '강')}${seg('help', 'weak', '약')}${seg('help', 'off', '끔')}</div>`;
   }
   return h;
@@ -251,10 +266,11 @@ function buildPrepCards() {
   cols.querySelectorAll('[data-set]').forEach((b) => {
     b.onclick = () => {
       const key = b.dataset.set;
-      app.settings[key] = key === 'bestOf' ? +b.dataset.val : b.dataset.val;
+      app.settings[key] = key === 'bestOf' ? +b.dataset.val : key === 'ability' ? b.dataset.val === 'true' : b.dataset.val;
       saveSettings();
       cols.querySelectorAll(`[data-set="${key}"]`).forEach((x) => x.classList.toggle('on', x.dataset.val === String(app.settings[key])));
-      if ((key === 'bestOf' || key === 'help') && app.mode === 'online' && net.remote) net.remote.send('settings', shared());
+      if (key === 'ability') syncMenuTabs();
+      if ((key === 'bestOf' || key === 'help' || key === 'ability') && app.mode === 'online' && net.remote) net.remote.send('settings', shared());
     };
   });
   cols.querySelectorAll('[data-view]').forEach((b) => {
@@ -330,10 +346,13 @@ function startGame(firstServer, bestOf) {
   const guest = app.mode === 'online' && net.remote && net.remote.guest;
   app.bestOf = bestOf || (guest ? app.remoteBestOf || 1 : app.settings.bestOf);
   const help = guest ? app.remoteHelp || 'strong' : app.settings.help;
+  app.ability = guest ? !!app.remoteAbility : !!app.settings.ability;
+  app.abVer = -1;
+  sendPhones({ type: 'abil', view: null });
   keepAwake();
   for (const i of app.local) humans[i].lockDepth();
   app.game = new Game({
-    mode: app.mode, humans, net, localIndex: app.localIndex, planner, firstServer, bestOf: app.bestOf, level: app.settings.level, help,
+    mode: app.mode, humans, net, localIndex: app.localIndex, planner, firstServer, bestOf: app.bestOf, level: app.settings.level, help, ability: app.ability,
     onEvent: (e) => {
       if (e.type === 'point' || e.type === 'rally') sendPhones({ type: 'score', score: e.score || app.game.match.score });
       if (e.type === 'over') {
@@ -352,7 +371,9 @@ function startGame(firstServer, bestOf) {
       if (e.type === 'net') sfx.net(e.speed);
       if (e.type === 'murmur') sfx.murmur();
       if (e.type === 'replay') sendPhones({ type: 'replay', on: e.on });
-      if (e.type === 'hit' && app.local.includes(e.who) && app.game.kind[e.who] === 'human') Records.hit(e.speed, e.spin, app.mode);
+      if (e.type === 'hit' && !app.ability && app.local.includes(e.who) && app.game.kind[e.who] === 'human') Records.hit(e.speed, e.spin, app.mode); // 능력 탁구 타구는 기록 안 함
+      if (e.type === 'fx' && e.p) { scene3d.impact(e.p, 16); if (e.id === 'wall') sfx.hit(12); }
+      if (e.type === 'picked' || e.type === 'arm') sfx.point();
       if (e.type === 'hit') {
         sfx.hit(e.power);
         scene3d.impact(e.p, e.power);
@@ -370,9 +391,10 @@ function startGame(firstServer, bestOf) {
   sendPhones({ type: 'score', score: [0, 0] });
 }
 function saveResult(w) {
-  if (app.mode === 'cpu') Records.result(`cpu-${app.settings.level}`, w === 0 ? 1 : 0, w === 0 ? 0 : 1);
-  else if (app.mode === 'local') Records.result('local', w === 0 ? 1 : 0, w === 1 ? 1 : 0);
-  else if (app.mode === 'online') Records.result('online', w === app.localIndex ? 1 : 0, w === app.localIndex ? 0 : 1);
+  const sx = app.ability ? '-ab' : ''; // 능력 탁구는 따로 기록
+  if (app.mode === 'cpu') Records.result(`cpu-${app.settings.level}${sx}`, w === 0 ? 1 : 0, w === 0 ? 0 : 1);
+  else if (app.mode === 'local') Records.result(`local${sx}`, w === 0 ? 1 : 0, w === 1 ? 1 : 0);
+  else if (app.mode === 'online') Records.result(`online${sx}`, w === app.localIndex ? 1 : 0, w === app.localIndex ? 0 : 1);
 }
 function name(i) {
   if (!app.game) return `${i + 1}P`;
@@ -402,6 +424,7 @@ function updateHud() {
       g.state = g.pausedFrom || 'play';
     }
   } else warn.hidden = true;
+  updateAbilityHud(g);
   // 카메라 가장자리/밖 경고 (그 사람 화면 쪽에)
   const nowS = performance.now() / 1000;
   for (const i of [0, 1]) {
@@ -421,6 +444,30 @@ function updateHud() {
     const sp = el.firstChild;
     if (sp.textContent !== t) sp.textContent = t;
   }
+}
+// 능력 탁구: 화면 양옆 능력 목록, 카드 고르기 창, 폰에 상태 보내기
+function updateAbilityHud(g) {
+  const ab = g.ab;
+  for (const i of [0, 1]) $(`#abHud${i}`).hidden = !ab;
+  $('#draftBox').hidden = !(ab && g.state === 'pick');
+  if (!ab || app.abVer === ab.ver) return;
+  app.abVer = ab.ver;
+  for (const i of [0, 1]) {
+    $(`#abHud${i}`).innerHTML = ab.owned[i].map((o) => {
+      const d = ABIL[o.id];
+      const st = ab.armed[i] === o.id ? 'on' : o.cd > 0 ? 'cd' : '';
+      return `<span class="${d.kind} ${st}">${d.name}${o.cd > 0 ? ` · ${o.cd}` : ''}</span>`;
+    }).join('');
+  }
+  const pk = ab.pick;
+  if (pk && g.state === 'pick') {
+    const remote = g.kind[pk.who] === 'remote';
+    const human = g.kind[pk.who] === 'human';
+    $('#draftBox').innerHTML = `<h3>${remote ? '상대가 능력을 고르는 중' : `${name(pk.who)} 능력 고르기`} <small class="muted">${human ? '폰이나 여기서 고르세요' : ''}</small></h3>`
+      + (pk.cards ? `<div class="cards">${pk.cards.map((id) => `<button class="${ABIL[id].kind}" data-pick="${id}" ${human ? '' : 'disabled'}><b>${ABIL[id].name}</b><small>${ABIL[id].kind === 'atk' ? '공격' : '방어'} · ${ABIL[id].desc}</small></button>`).join('')}</div>` : '');
+    $('#draftBox').querySelectorAll('[data-pick]').forEach((b) => { b.onclick = () => g.abPick(pk.who, b.dataset.pick); });
+  }
+  for (const i of app.local) net.sendPhone(slotOf(i), { type: 'abil', view: g.abView(i) });
 }
 function showOver(e) {
   const w = e.winner;
@@ -474,6 +521,11 @@ function frame(now) {
     humans[i].update(now);
   }
   const views = [];
+  if (!((app.screen === 'hud' || app.screen === 'over') && app.game)) {
+    scene3d.setBallFx(null);
+    for (const i of [0, 1]) { scene3d.setPaddleScale(i, 1); scene3d.setWall(i, false); }
+    $('#hud').classList.remove('slowmo');
+  }
   if (app.screen === 'prep') {
     updatePrep(now);
     scene3d.setBall([0, -5, 0], null, 0, false);
@@ -502,6 +554,14 @@ function frame(now) {
       scene3d.avatars[i].update(v.avatars[i]);
       if (v.paddles[i]) scene3d.setPaddle(i, v.paddles[i].p, v.paddles[i].q); else scene3d.setPaddle(i, [0, 0, 0], [0, 0, 0, 1], false);
     }
+    // 능력 효과 (리플레이에선 안 보임)
+    const fx = !rf && g.fx;
+    scene3d.setBallFx(fx ? {
+      opacity: fx.ghost ? 0.06 : 1, fire: fx.kind === 'fire',
+      decoys: fx.decoys && fx.decoys.map((smp) => { const k = Math.round((g.world.t - fx.t0) / 0.01); return k < smp.length ? smp[k].p : null; }),
+    } : null);
+    for (const i of [0, 1]) { scene3d.setPaddleScale(i, rf ? 1 : g.padScale(i)); scene3d.setWall(i, !rf && !!(g.ab && g.ab.wall[i])); }
+    $('#hud').classList.toggle('slowmo', !rf && g.timeScale < 1);
     if (rf) scene3d.setBall(rf.ball, rf.w, dt * g.replay.speed, true);
     else scene3d.setBall(g.world.ball.p, g.world.ball.w, dt * g.speed, true);
     const viewOf = (i, rect) => (humans[i].view === 'fp'

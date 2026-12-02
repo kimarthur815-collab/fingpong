@@ -104,6 +104,26 @@ h3 { margin: 0 0 4px; font-size: 19px; }
 .edge-warn { position: absolute; top: 0; bottom: 0; box-shadow: inset 0 0 0 6px var(--red), inset 0 0 60px rgba(255, 60, 60, 0.45); pointer-events: none; }
 .edge-warn span { position: absolute; top: 42%; left: 50%; transform: translateX(-50%); font-size: clamp(26px, 4vw, 48px); font-weight: 800; color: #fff;
   background: rgba(200, 30, 30, 0.85); padding: 6px 18px; border-radius: 14px; white-space: nowrap; }
+.mode-tabs { display: flex; gap: 8px; justify-content: center; margin: 6px 0 4px; }
+.tag.small { font-size: 13px; max-width: 440px; margin: 4px auto 0; }
+.ab-hud { position: absolute; top: 92px; left: 16px; display: flex; flex-direction: column; gap: 5px; pointer-events: none; }
+.ab-hud.right { left: auto; right: 16px; align-items: flex-end; }
+.ab-hud span { font-size: 13px; font-weight: 700; padding: 4px 10px; border-radius: 12px; background: rgba(20, 24, 30, 0.75); border: 1px solid #333a45; }
+.ab-hud span.atk { border-color: #7a3a2a; } .ab-hud span.def { border-color: #2a4a7a; }
+.ab-hud span.on { background: #e5483b; color: #fff; } .ab-hud span.def.on { background: #2f6fd0; }
+.ab-hud span.cd { opacity: 0.45; }
+.draft { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: rgba(14, 17, 22, 0.94); border: 1px solid #333a45; border-radius: 20px;
+  padding: 20px 22px; text-align: center; width: min(720px, 92vw); }
+.draft h3 { margin: 0 0 12px; }
+.draft .cards { display: flex; gap: 12px; }
+.draft button { flex: 1; font: inherit; color: #fff; background: #181c23; border: 2px solid #2a303a; border-radius: 16px; padding: 14px 10px; text-align: left; cursor: pointer; }
+.draft button b { display: block; font-size: 19px; margin-bottom: 4px; }
+.draft button.atk b { color: #ff8a65; } .draft button.def b { color: #7fb2ff; }
+.draft button small { color: #9aa0a6; font-size: 13px; }
+.draft button:disabled { cursor: default; }
+#hud.slowmo::after { content: ''; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 120px rgba(80, 150, 255, 0.55); }
+@media (max-height: 520px) { .ab-hud { top: 64px; } .ab-hud span { font-size: 11px; padding: 2px 8px; } .draft { padding: 12px; } .draft button b { font-size: 15px; } }
+@media (orientation: portrait) and (max-width: 700px) { .draft .cards { flex-direction: column; } }
 .split-line { position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; background: rgba(255, 255, 255, 0.25); }
 
 @media (max-width: 900px) {
