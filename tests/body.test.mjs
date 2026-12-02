@@ -119,5 +119,41 @@ function eulerToQuat(a, b, g) {
   const p = h.update(410);
   check('스윙 속도 방향', p.v[0] < -1, `라켓 속도 ${p.v.map(f)} m/s, 각속도 ${h.wNow.map(f)}`);
 }
+// 6) 가속도 센서 융합
+function accRun({ dur, accAt, wAt, cam = true }) {
+  const h = new HumanPlayer(0);
+  for (let k = 0; k < 10; k++) h.onPose(project(standing(), 2.5, 0), k / 30, 16 / 9);
+  const link = { sample: null, open: true, queue: [], clock: { rtt: 4, samples: [] } };
+  const net = { sampleTime: (l, x = l.sample) => x.t };
+  const q0 = eulerToQuat(0, 90, 0);
+  h.calibrate({ q: q0 });
+  const t0 = 400; // ms, 카메라 마지막 프레임(10/30s ≈ 333ms) 이후
+  let p0 = null, vmax = [0, 0, 0], out = null;
+  for (let ms = t0; ms <= t0 + dur; ms += 16) {
+    const tt = (ms - t0) / 1000;
+    const sample = { t: ms, q: q0, w: wAt(tt), a: accAt(tt), recv: ms };
+    link.sample = sample; link.queue.push(sample);
+    h.updatePhone(ms, link, net);
+    out = h.update(ms);
+    if (!p0) p0 = out.p.slice();
+    if (Math.abs(out.v[2]) > Math.abs(vmax[2])) vmax = out.v.slice();
+  }
+  return { dp: v3.sub(out.p, p0), vmax, vTrans: h.vTrans };
+}
+{
+  // 기기 뒷면(-z) 쪽 = 상대 쪽으로 0.1초 가속, 0.1초 감속 (회전 없음)
+  const r = accRun({ dur: 200, wAt: () => [0, 0, 0], accAt: (t) => (t < 0.1 ? [0, 0, -15] : t < 0.2 ? [0, 0, 15] : [0, 0, 0]) });
+  check('회전 없이 밀기 → 라켓이 앞으로', r.dp[2] < -0.07 && r.vmax[2] < -1.2, `이동 ${f(r.dp[2])}m, 최고 속도 ${f(r.vmax[2])}m/s (이론 0.15m, 1.5m/s; 새는 적분이라 조금 작음)`);
+}
+{
+  // 빠른 회전(12rad/s) + 그 회전에 맞는 큰 구심 가속도 → 직선 이동으로 착각하면 안 됨
+  const r = accRun({ dur: 200, wAt: () => [0, 12, 0], accAt: () => [8, 0, 40] });
+  check('빠른 회전 중엔 가속도를 거의 안 믿음', v3.len(r.vTrans) < 0.05, `직선 속도 ${f(v3.len(r.vTrans))}m/s`);
+}
+{
+  // 가만히 있는 폰의 센서 치우침 0.25m/s² → 쌓이면 안 됨
+  const r = accRun({ dur: 2000, wAt: () => [0, 0, 0], accAt: () => [0.25, -0.2, 0.15] });
+  check('센서 치우침이 쌓이지 않음', v3.len(r.vTrans) < 0.02, `직선 속도 ${f(v3.len(r.vTrans))}m/s`);
+}
 console.log(fails ? `${fails}개 실패` : '모두 통과');
 process.exit(fails ? 1 : 0);

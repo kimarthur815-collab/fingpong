@@ -122,7 +122,9 @@ export class DisplayNet extends Emitter {
       // ['s', t, qx, qy, qz, qw, wx, wy, wz]
       if (d[0] !== 's') return;
       if (link.sample && d[1] <= link.sample.t) return; // 순서 뒤바뀐 옛 샘플
-      link.sample = { t: d[1], q: [d[2], d[3], d[4], d[5]], w: [d[6], d[7], d[8]], recv: performance.now() };
+      link.sample = { t: d[1], q: [d[2], d[3], d[4], d[5]], w: [d[6], d[7], d[8]], a: d.length >= 12 ? [d[9], d[10], d[11]] : null, recv: performance.now() };
+      (link.queue ||= []).push(link.sample); // 프레임 사이에 온 샘플도 빠짐없이 적분하려고
+      if (link.queue.length > 30) link.queue.shift();
       return;
     }
     if (d && d.type === 'pong') { link.clock.add(d.t0, d.t1, performance.now()); return; }
@@ -132,10 +134,10 @@ export class DisplayNet extends Emitter {
     const l = this.phones.get(slot);
     if (l && l.open) try { l.conn.send(msg); } catch (e) { /* 끊김 */ }
   }
-  // 폰 샘플이 찍힌 시각을 내 시계로
-  sampleTime(link) {
-    if (!link.sample) return 0;
-    return link.clock.samples.length ? link.sample.t - link.clock.offset : link.sample.recv - 15;
+  // 폰 샘플이 찍힌 시각을 내 시계로 (ms)
+  sampleTime(link, s = link.sample) {
+    if (!s) return 0;
+    return link.clock.samples.length ? s.t - link.clock.offset : s.recv - 15;
   }
   // ---------- 온라인 상대 화면 ----------
   connectTo(code) {

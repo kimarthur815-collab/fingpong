@@ -26,6 +26,7 @@ function eulerToQuat(a, b, g) {
 let net = null;
 let q = null;
 let w = [0, 0, 0];
+let acc = [0, 0, 0]; // 중력 뺀 가속도 (기기 좌표, m/s²)
 let gotMotion = false;
 let hand = 'R';
 let ready = false;
@@ -44,7 +45,8 @@ function send() {
   if (!net || !net.open || !q) return;
   const r5 = (x) => Math.round(x * 1e5) / 1e5;
   const r3 = (x) => Math.round(x * 1e3) / 1e3;
-  net.send(['s', Math.round(performance.now() * 10) / 10, r5(q[0]), r5(q[1]), r5(q[2]), r5(q[3]), r3(w[0]), r3(w[1]), r3(w[2])]);
+  const r2 = (x) => Math.round(x * 100) / 100;
+  net.send(['s', Math.round(performance.now() * 10) / 10, r5(q[0]), r5(q[1]), r5(q[2]), r5(q[3]), r3(w[0]), r3(w[1]), r3(w[2]), r2(acc[0]), r2(acc[1]), r2(acc[2])]);
 }
 
 function onOrient(e) {
@@ -57,6 +59,15 @@ function onMotion(e) {
     gotMotion = true;
     const k = Math.PI / 180;
     w = [r.beta * k, r.gamma * k, r.alpha * k]; // 기기 x, y, z 축
+  }
+  const a = e.acceleration;
+  if (a && a.x != null) acc = [a.x, a.y, a.z];
+  else if (e.accelerationIncludingGravity && e.accelerationIncludingGravity.x != null && q) {
+    // 중력 포함 값만 주는 기기: 기울기로 중력을 빼서 씀
+    const g = e.accelerationIncludingGravity;
+    const [x, y, z, ww] = q; // 지구 위쪽(0,0,9.81)을 기기 좌표로
+    const gx = 2 * (x * z - ww * y) * 9.81, gy = 2 * (y * z + ww * x) * 9.81, gz = (1 - 2 * (x * x + y * y)) * 9.81;
+    acc = [g.x - gx, g.y - gy, g.z - gz];
   }
   send();
 }
