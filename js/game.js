@@ -500,6 +500,7 @@ export class Game {
       const k = 1 - Math.exp(-(1 / 60) / 0.25);
       h.autoOff = h.autoOff ? v3.add(h.autoOff, v3.mul(v3.sub(off, h.autoOff), k)) : off;
       let tgt = [-0.15 * hs * side, 0, side * (HL + 0.7)];
+      let crouch = 0.06; // 준비 자세: 무릎을 살짝
       const incoming = this.state === 'play' && W.live && m.toHit === i && (m.phase === 'rally' || m.phase === 'serve');
       if (incoming) {
         if (!this._autoPlan || this._autoPlan.ver !== this.rallyHits + ':' + m.bounced) {
@@ -511,7 +512,7 @@ export class Game {
             t0 = b ? b.t : 0;
           }
           // 공이 지금 라켓 높이를 지나는 곳 (못 닿으면 가장 높이 뜬 곳)
-          const py = h.paddle.p[1];
+          const py = h.paddle.p[1] + (h.crouch || 0) - 0.15; // 무릎을 조금 굽혀 칠 높이
           let best = null;
           if (ok) for (const smp of r.samples) {
             const zz = smp.p[2] * side;
@@ -524,9 +525,12 @@ export class Game {
         if (P) {
           const o = h.autoOff;
           tgt = [clamp(P[0] - o[0], -1.6, 1.6), 0, side * clamp((P[2] - o[2]) * side, HL + 0.2, HL + 1.5)];
+          // 낮은 공이면 무릎을 굽혀 라켓 높이를 맞춤 (최대 35cm)
+          crouch = clamp(h.paddle.p[1] + (h.crouch || 0) - P[1], 0.06, 0.35);
         }
       } else this._autoPlan = null;
       h.autoTarget = tgt;
+      h.autoCrouch = crouch;
       h.serveHold = this.state !== 'over' && m.phase === 'hold' && m.server === i;
     }
   }
@@ -699,6 +703,7 @@ export class Game {
         out.avatars[i] = proceduralJoints({
           side: this.cpu.side, body: this.cpu.body, paddle: { ...this.cpu.pose, lookAt: this.world.ball.p },
           ballHand: holding ? v3.add(this.cpu.freeHand(), [0, -0.035, 0]) : null,
+          armState: (this._armState ||= {}),
         });
         out.paddles[i] = this.cpu.pose;
       } else if (this.remoteView) {

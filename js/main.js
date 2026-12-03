@@ -525,13 +525,14 @@ $('#againBtn').onclick = () => {
 };
 
 // ---------- 메뉴 배경: 천천히 도는 카메라 + 서 있는 마네킹 ----------
+const idleArm = [];
 function idleView(t) {
   for (const i of [0, 1]) {
     const side = i === 0 ? 1 : -1;
     const body = [side * 0.15 * Math.sin(t * 0.5 + i), 0, side * (HL + 0.6)];
     const p = [body[0] + side * 0.2, 0.98 + 0.02 * Math.sin(t * 1.3 + i), side * (HL + 0.28)];
     const q = side > 0 ? [0, 1, 0, 0] : [0, 0, 0, 1];
-    scene3d.avatars[i].update(proceduralJoints({ side, body, paddle: { p, q } }));
+    scene3d.avatars[i].update(proceduralJoints({ side, body, paddle: { p, q }, armState: (idleArm[i] ||= {}) }));
     scene3d.setPaddle(i, p, q);
   }
   scene3d.setBall([0.2 * Math.sin(t), TABLE.H + 0.25 + Math.abs(Math.sin(t * 2.6)) * 0.3, 0.6 * Math.sin(t * 0.9)], null, 0, true);
