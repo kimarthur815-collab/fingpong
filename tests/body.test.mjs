@@ -276,5 +276,21 @@ function accRun({ dur, accAt, wAt, cam = true }) {
   check('예측: 일정하게 돌 때 앞섬', constErr < 0.03, `오차 ${f((constErr * 180) / Math.PI)}° (안 앞당기면 23°)`);
   check('예측: 멈출 때 덜 넘어감', overshoot < 0.15, `최대 ${f((overshoot * 180) / Math.PI)}°`);
 }
+// 12) 편한 자세로 영점: 45° 기울여 쥐고 영점 → 라켓은 서 있고, 거기서 더 기울이면 같은 방향으로 기울어짐
+{
+  const h = new HumanPlayer(0);
+  const link = { sample: null, open: true, queue: [], clock: { rtt: 4, samples: [] } };
+  const net = { sampleTime: (l, x = l.sample) => x.t };
+  let ms = 0;
+  const pose = (a, b, g) => { const q = eulerToQuat(a, b, g); link.sample = { t: (ms += 16), q, w: [0, 0, 0], recv: ms }; h.updatePhone(ms, link, net); return h.qNow; };
+  pose(0, 45, 0);
+  h.calibrate({ q: eulerToQuat(0, 45, 0) }, true);
+  const n0 = quat.rotate(pose(0, 45, 0), [0, 0, 1]);
+  check('기울여 쥔 영점 → 라켓 서 있음', n0[2] < -0.99, `면 ${n0.map(f)}`);
+  const n1 = quat.rotate(pose(0, 15, 0), [0, 0, 1]);
+  check('위를 앞으로 더 기울이면 면이 아래로', n1[1] < -0.4 && n1[2] < 0, `면 ${n1.map(f)}`);
+  const n2 = quat.rotate(pose(30, 45, 0), [0, 0, 1]);
+  check('왼쪽으로 돌리면 라켓도 왼쪽', n2[0] < -0.3, `면 ${n2.map(f)}`);
+}
 console.log(fails ? `${fails}개 실패` : '모두 통과');
 process.exit(fails ? 1 : 0);

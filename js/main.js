@@ -178,8 +178,8 @@ net.on('phone-msg', (slot, d) => {
   const h = humans[i];
   const link = net.phones.get(slot);
   if (d.type === 'calib') {
-    const ok = h.calibrate(link && link.sample);
-    net.sendPhone(slot, { type: 'info', text: ok ? '영점을 맞췄어요' : '폰을 똑바로 세운 채로 다시 눌러 주세요' });
+    const ok = h.calibrate(link && link.sample, true);
+    net.sendPhone(slot, { type: 'info', text: ok ? '영점을 맞췄어요' : '폰 뒷면이 화면 쪽을 보게 들고 다시 눌러 주세요' });
   } else if (d.type === 'skip') { if (app.game) app.game.skipReplay(); } else if (d.type === 'arm') { if (app.game) app.game.abArm(i, d.id); } else if (d.type === 'pick') { if (app.game) app.game.abPick(i, d.id); } else if (d.type === 'hand') h.hand = d.hand === 'L' ? 'L' : 'R';
   else if (d.type === 'ready') h.readyFlag = !!d.ready;
 });
@@ -284,7 +284,7 @@ function buildPrepCards() {
         <ul class="checks" id="checks${i}" hidden>
           <li data-k="phone">폰 연결</li>
           <li data-k="body">몸 인식</li>
-          <li data-k="calib">라켓 영점 <small>폰을 세우고 '영점 맞추기'</small></li>
+          <li data-k="calib">라켓 영점 <small>편하게 쥐고 '영점 맞추기'</small></li>
           <li data-k="hand">라켓 손</li>
           <li data-k="ready">준비 완료 <small>폰에서 누르기</small></li>
         </ul>
@@ -337,7 +337,7 @@ function updatePrep(now) {
     const sensorOk = h.status.phone;
     setCheck(i, 'phone', sensorOk, sensorOk ? `폰 연결됨 <small>지연 약 ${lat}ms</small>` : '폰 연결됨 <small>센서 값을 기다리는 중</small>');
     setCheck(i, 'body', h.status.body, `몸 인식 <small>${h.cam || h.noCam ? h.status.bodyMsg : '카메라에 들어와 주세요'}</small>`);
-    setCheck(i, 'calib', h.status.calibrated && sensorOk, h.status.calibrated ? '라켓 영점 <small>맞춤</small>' : "라켓 영점 <small>폰을 세우고 '영점 맞추기'</small>");
+    setCheck(i, 'calib', h.status.calibrated && sensorOk, h.status.calibrated ? '라켓 영점 <small>맞춤</small>' : "라켓 영점 <small>편하게 쥐고 '영점 맞추기'</small>");
     setCheck(i, 'hand', true, `라켓 손 <small>${h.hand === 'R' ? '오른손' : '왼손'} (폰에서 바꾸기)</small>`);
     setCheck(i, 'ready', !!h.readyFlag, h.readyFlag ? '준비 완료' : '준비 완료 <small>폰에서 누르기</small>');
     if (!(sensorOk && h.status.body && h.status.calibrated && h.readyFlag)) allReady = false;

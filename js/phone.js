@@ -63,7 +63,8 @@ function startFast() {
   if (!('RelativeOrientationSensor' in window) || !('Gyroscope' in window)) return;
   let ori, gyro, lin, checked = 0, bad = 0;
   const stop = () => { fastOn = false; fastLin = false; for (const x of [ori, gyro, lin]) try { x && x.stop(); } catch (e) { /* */ } };
-  const upZ = (a) => 2 * (a[1] * a[2] + a[3] * a[0]); // 폰 위쪽(y축)이 하늘을 향하는 정도
+  // 하늘 방향을 폰 기준으로 (회전 방향이 반대로 오는 기기면 폰을 세웠을 때 크게 달라짐)
+  const sky = (a) => { const [x, y, z, w] = a; return [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]; };
   try {
     ori = new RelativeOrientationSensor({ frequency: 120, referenceFrame: 'device' });
     gyro = new Gyroscope({ frequency: 120 });
@@ -74,8 +75,10 @@ function startFast() {
       if (!fq) return;
       if (!fastOn) {
         if (!q) return;
-        if (Math.abs(upZ(fq) - upZ(q)) > 0.25) bad++;
-        if (++checked >= 20) { if (bad <= 3) fastOn = true; else stop(); }
+        const a = sky(fq), b = sky(q);
+        if (Math.abs(b[2]) > 0.8) return; // 폰이 거의 누워 있으면 비교가 안 되니 건너뜀 (세워 들었을 때만 셈)
+        if (Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > 0.2) bad++;
+        if (++checked >= 30) { if (bad <= 3) fastOn = true; else stop(); }
         return;
       }
       q = [fq[0], fq[1], fq[2], fq[3]];

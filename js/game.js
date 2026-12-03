@@ -166,6 +166,7 @@ export class Game {
     const m = this.match;
     if (m.phase === 'hold') this._serveHold(dt);
     this._magnet(dt);
+    this._reach(dt);
     const wallEv = this._wall(dt);
     const events = W.step(dt);
     if (wallEv) events.unshift(wallEv);
@@ -460,6 +461,32 @@ export class Game {
     teleportPaddle(this.pads[ri], this.remoteView.paddle.p, this.remoteView.paddle.q);
   }
 
+  // 공 쪽으로 라켓 보정: 내게 오는 공(바운드 뒤)이나 내가 토스한 공이 라켓 옆을 지나갈 것 같으면 라켓을 그쪽으로 옮김
+  // 카메라 없으면 최대 35cm, 있으면 10cm (임시값)
+  _reach(dt) {
+    const W = this.world, m = this.match, b = W.ball;
+    for (const i of [0, 1]) {
+      const h = this.humans[i];
+      if (this.kind[i] !== 'human' || !h) continue;
+      const R = h.noCam ? 0.35 : 0.1;
+      let tgt = [0, 0, 0];
+      const mine = W.live && (((m.phase === 'rally' || m.phase === 'serve') && m.toHit === i && m.bounced) || (m.phase === 'toss' && m.server === i && b.v[1] < 0.5));
+      if (mine) {
+        const pad = v3.sub(h.paddle.p, h.reachOff || [0, 0, 0]); // 보정 전 라켓 위치
+        const rel = v3.sub(b.p, pad);
+        const sp2 = v3.dot(b.v, b.v);
+        const t = sp2 > 0.01 ? -v3.dot(rel, b.v) / sp2 : 0;
+        if (t >= 0 && t < 0.35) {
+          const miss = v3.add(rel, v3.mul(b.v, t));
+          const d = v3.len(miss);
+          if (d < R + 0.15) tgt = v3.mul(miss, Math.min(1, R / Math.max(d, 1e-4)) * clamp((0.35 - t) / 0.2, 0, 1)); // 0.15초 전부터 다 옮김
+        }
+      }
+      const k = 1 - Math.exp(-dt / 0.03);
+      h.reachOff = v3.add(h.reachOff || [0, 0, 0], v3.mul(v3.sub(tgt, h.reachOff || [0, 0, 0]), k));
+    }
+  }
+
   // ---------- 카메라 없이: 캐릭터 자동 이동 ----------
   // 내게 오는 공이면 (내 코트 바운드 뒤) 가장 높이 뜬 곳에서 포핸드/백핸드로 치기 좋게 서고, 아니면 제자리로
   _autoMove() {
@@ -500,6 +527,7 @@ export class Game {
         }
       } else this._autoPlan = null;
       h.autoTarget = tgt;
+      h.serveHold = this.state !== 'over' && m.phase === 'hold' && m.server === i;
     }
   }
 

@@ -52,8 +52,8 @@
   .pick.atk b { color:#ff8a65; } .pick.def b { color:#7fb2ff; }
 </style>
 <script src="vendor/peerjs.min.js"></script>
-<script type="importmap" id="vmap">{"imports": {"./js/ability.js": "./js/ability.js?v=0412959d", "./js/ai-worker.js": "./js/ai-worker.js?v=0412959d", "./js/ai.js": "./js/ai.js?v=0412959d", "./js/avatar.js": "./js/avatar.js?v=0412959d", "./js/body.js": "./js/body.js?v=0412959d", "./js/device.js": "./js/device.js?v=0412959d", "./js/game.js": "./js/game.js?v=0412959d", "./js/main.js": "./js/main.js?v=0412959d", "./js/net.js": "./js/net.js?v=0412959d", "./js/phone.js": "./js/phone.js?v=0412959d", "./js/physics.js": "./js/physics.js?v=0412959d", "./js/pose-worker.js": "./js/pose-worker.js?v=0412959d", "./js/pose.js": "./js/pose.js?v=0412959d", "./js/records.js": "./js/records.js?v=0412959d", "./js/rules.js": "./js/rules.js?v=0412959d", "./js/scene.js": "./js/scene.js?v=0412959d", "./js/sfx.js": "./js/sfx.js?v=0412959d", "./vendor/mediapipe/vision_bundle.js": "./vendor/mediapipe/vision_bundle.js?v=0412959d", "./vendor/qrcode.js": "./vendor/qrcode.js?v=0412959d", "./vendor/three.min.js": "./vendor/three.min.js?v=0412959d"}}</script>
-<script type="module" src="js/phone.js?v=0412959d"></script>
+<script type="importmap" id="vmap">{"imports": {"./js/ability.js": "./js/ability.js?v=5d9cedb8", "./js/ai-worker.js": "./js/ai-worker.js?v=5d9cedb8", "./js/ai.js": "./js/ai.js?v=5d9cedb8", "./js/avatar.js": "./js/avatar.js?v=5d9cedb8", "./js/body.js": "./js/body.js?v=5d9cedb8", "./js/device.js": "./js/device.js?v=5d9cedb8", "./js/game.js": "./js/game.js?v=5d9cedb8", "./js/main.js": "./js/main.js?v=5d9cedb8", "./js/net.js": "./js/net.js?v=5d9cedb8", "./js/phone.js": "./js/phone.js?v=5d9cedb8", "./js/physics.js": "./js/physics.js?v=5d9cedb8", "./js/pose-worker.js": "./js/pose-worker.js?v=5d9cedb8", "./js/pose.js": "./js/pose.js?v=5d9cedb8", "./js/records.js": "./js/records.js?v=5d9cedb8", "./js/rules.js": "./js/rules.js?v=5d9cedb8", "./js/scene.js": "./js/scene.js?v=5d9cedb8", "./js/sfx.js": "./js/sfx.js?v=5d9cedb8", "./vendor/mediapipe/vision_bundle.js": "./vendor/mediapipe/vision_bundle.js?v=5d9cedb8", "./vendor/qrcode.js": "./vendor/qrcode.js?v=5d9cedb8", "./vendor/three.min.js": "./vendor/three.min.js?v=5d9cedb8"}}</script>
+<script type="module" src="js/phone.js?v=5d9cedb8"></script>
 </head>
 <body>
 <main>
@@ -66,7 +66,7 @@
   <section id="main" hidden>
     <div class="card"><div id="status">연결 중…</div><div class="hint" id="sub"></div></div>
     <div id="check">
-      <div class="card" style="margin-bottom:14px">폰 아래쪽을 라켓 손잡이처럼 쥐고, <b>화면이 나를 보게 똑바로 세운 채</b> 영점 맞추기를 누르세요.</div>
+      <div class="card" style="margin-bottom:14px">폰을 <b>라켓 쥐듯 편한 자세로</b> 쥐고, <b>폰 뒷면(빨간 면)이 화면 쪽</b>을 보게 한 채 영점 맞추기를 누르세요. 그 자세가 '라켓을 세운 자세'가 돼요.</div>
       <div class="row" style="margin-bottom:14px">
         <button id="handR" class="seg on">오른손 라켓</button>
         <button id="handL" class="seg">왼손 라켓</button>
@@ -79,7 +79,7 @@
       <div id="score">0 : 0</div>
       <div id="abil" hidden></div>
       <button id="skip" class="big" hidden>리플레이 건너뛰기</button>
-      <p class="hint" style="text-align:center">라켓이 틀어졌으면 똑바로 세우고 누르세요</p>
+      <p class="hint" style="text-align:center">라켓이 틀어졌으면 편한 자세로 쥐고 다시 누르세요</p>
       <button id="calib2" class="big alt">영점 다시 맞추기</button>
     </div>
   </section>

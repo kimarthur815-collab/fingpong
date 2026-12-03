@@ -21,7 +21,7 @@ export const TUNE = {
   hfov: (62 * Math.PI) / 180, // 웹캠 가로 화각 가정
   pivot: 0.5, // 스윙 회전 중심: 팔꿈치(0)~어깨(1) 사이
   tossGain: 1.15, // 카메라가 손 속도를 덜 재는 것 보정
-  tossMin: 1.0, // 토스로 인정하는 손 위쪽 속도(m/s)
+  tossMin: 0.7, // 토스로 인정하는 손 위쪽 속도(m/s)
   accLeak: 0.5, // 가속도로 적분한 속도가 잊히는 시간(초) — 센서 오차가 쌓이지 않게
   accDead: 0.35, // 이보다 작은 가속도(m/s²)는 잡음으로 보고 무시
   accSpinOff: [3, 8], // 폰 회전이 이 범위(rad/s)로 빨라질수록 가속도를 덜 믿음 (빠른 회전 땐 자이로가 담당)
@@ -31,7 +31,7 @@ export const TUNE = {
   leadFrames: 1.5, // 앞당겨 예측: 화면에 실제로 보이기까지 걸리는 프레임 수만큼 폰 회전을 미리 계산
   leadMax: 0.06, // 앞당기는 최대 시간(초)
   autoSpeed: 3.2, // 카메라 없이: 캐릭터가 알아서 움직이는 최대 속도(m/s)
-  phoneTossMin: 0.4, // 카메라 없이: 폰을 이 속도(m/s) 넘게 위로 들면 토스 준비
+  phoneTossMin: 0.3, // 카메라 없이: 폰을 이 속도(m/s) 넘게 위로 들면 토스 준비
 };
 const M = {
   nose: 0, lEar: 7, rEar: 8, lSh: 11, rSh: 12, lEl: 13, rEl: 14, lWr: 15, rWr: 16,
@@ -141,17 +141,22 @@ export class HumanPlayer {
     this.oriHist = [];
     this.status.calibrated = true;
   }
-  calibrate(sample) {
+  // 영점: full이면 지금 쥔 자세 그대로를 '라켓을 세워 상대를 향한 자세'로 삼음 (편한 자세로 쥐어도 됨)
+  calibrate(sample, full = false) {
     if (!sample) return false;
-    const back = quat.rotate(sample.q, [0, 0, -1]);
-    if (Math.hypot(back[0], back[1]) < 0.3) return false; // 폰이 거의 눕혀져 있음
-    this._setHeading(Math.atan2(back[0], back[1]));
+    // 앞 방향 = 폰 뒷면과 위쪽의 수평 성분 (세워 쥐든 눕혀 쥐든)
+    const back = quat.rotate(sample.q, [0, 0, -1]), top = quat.rotate(sample.q, [0, 1, 0]);
+    const hx = back[0] + (full ? top[0] : 0), hy = back[1] + (full ? top[1] : 0);
+    if (Math.hypot(hx, hy) < 0.3) return false; // 폰이 거의 눕혀져 있음
+    this._setHeading(Math.atan2(hx, hy));
+    const qUp = quat.fromAxisAngle([0, 1, 0], this.side > 0 ? Math.PI : 0);
+    this.qC = full ? quat.mul(quat.conj(quat.mul(this.qM, sample.q)), qUp) : [0, 1, 0, 0];
     if (this.noCam) this.armRel = null; // 영점 = 라켓을 몸 앞에 세운 기본 자세
     return true;
   }
   _phoneToGame(q) {
-    // q_paddle = q_M ⊗ q_phone ⊗ R_y(π)  (라켓 포핸드 면 = 폰 뒷면)
-    return quat.mul(quat.mul(this.qM, q), [0, 1, 0, 0]);
+    // q_paddle = q_M ⊗ q_phone ⊗ q_C  (q_C: 기본 R_y(π) = 라켓 포핸드 면이 폰 뒷면. 영점 때 쥔 자세만큼 보정)
+    return quat.mul(quat.mul(this.qM, q), this.qC || [0, 1, 0, 0]);
   }
   _qAt(t) {
     const h = this.oriHist;
@@ -438,6 +443,8 @@ export class HumanPlayer {
     if (L > maxL) this.armRel = v3.mul(this.armRel, maxL / L);
     else if (L < 0.12) this.armRel = v3.mul(this.armRel, 0.12 / Math.max(L, 1e-4));
     let wrist = v3.add(pivot, this.armRel);
+    // 공 쪽으로 라켓 보정 (게임이 정함: 카메라 없으면 크게, 있으면 살짝)
+    if (this.reachOff) wrist = v3.add(wrist, this.reachOff);
     // 3) 가속도 센서로 얻은 짧은 직선 이동(밀기·블록)
     if (this.hasAccel) wrist = v3.add(wrist, this._dAccNow(t));
     const reach = AV.upper + AV.fore;
@@ -471,7 +478,10 @@ export class HumanPlayer {
     const neutral = { p: v3.add([this.autoRoot[0], 1.0, this.autoRoot[2]], v3.add(v3.mul(this.right, R === 'r' ? 0.3 : -0.3), v3.mul(this.facing, 0.4))), q: this.qNow };
     const J0 = proceduralJoints({ side: this.side, body: this.autoRoot, paddle: neutral, hand: this.hand });
     const pivot = v3.add(J0[R + 'Sh'], [0, -AV.upper * 0.5, 0]);
-    const J = proceduralJoints({ side: this.side, body: this.autoRoot, paddle: this.paddle, hand: this.hand });
+    // 서브 차례면 공 든 손을 눈앞에 (1인칭에서 공이 보이게)
+    const hs = R === 'r' ? 1 : -1;
+    const ballHand = this.serveHold ? v3.add([this.autoRoot[0], 1.3, this.autoRoot[2]], v3.add(v3.mul(this.facing, 0.58), v3.mul(this.right, -0.24 * hs))) : null;
+    const J = proceduralJoints({ side: this.side, body: this.autoRoot, paddle: this.paddle, hand: this.hand, ballHand });
     this.status.body = true;
     return { J, pivot };
   }
@@ -486,7 +496,7 @@ export class HumanPlayer {
     if (!this.joints) return null;
     const F = this.freeSide;
     const w = this.joints[F + 'Wr'], tip = this.joints[F + 'Tip'];
-    return v3.add(v3.lerp(w, tip, 0.75), [0, 0.035, 0]);
+    return v3.add(v3.lerp(w, tip, 0.75), [0, this.noCam ? 0.07 : 0.035, 0]); // 카메라 없을 땐 손 위로 잘 보이게
   }
   // 토스 감지: 빈손이 위로 빠르게 올라가다 속도가 줄기 시작하면 그 순간 속도로 공을 놓음
   detectToss() {
