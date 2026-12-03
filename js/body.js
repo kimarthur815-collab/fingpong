@@ -9,6 +9,7 @@ import { v3, quat, TABLE } from './physics.js';
 import { SIDE } from './rules.js';
 import { quatFromBasis } from './ai.js';
 import { solveArm, restPose, restElbow, handFrame, handAxis, armViolation } from './arm.js';
+import { EASY } from './easy.js';
 
 const HL = TABLE.L / 2;
 // 마네킹 치수(m) — 키 약 1.78m
@@ -139,6 +140,30 @@ export class HumanPlayer {
     this.status.legs = on;
     this.status.edge = 0;
     if (on) this.status.bodyMsg = '카메라 없이: 캐릭터가 알아서 공 쪽으로 움직여요';
+  }
+  // 간편 조작: 카메라 없이, 폰 기울기(보낼 곳)와 휘두르기(치는 때·세기)만 씀
+  setEasy(on) {
+    this.easy = on;
+    if (on) this.status.bodyMsg = '간편 조작: 기울여서 보낼 곳, 휘둘러서 치기';
+  }
+  // 영점 대비 기울기: lat 오른쪽 +, fwd 위쪽이 앞(상대 쪽)으로 +, 각각 -1~1
+  tilt() {
+    const u = quat.rotate(this.qHand, [0, 1, 0]), u0 = quat.rotate(this.qHandCal || this.qHand, [0, 1, 0]);
+    const k = 1 / EASY.tiltFull;
+    return {
+      lat: clamp((v3.dot(u, this.right) - v3.dot(u0, this.right)) * k, -1, 1),
+      fwd: clamp((v3.dot(u, this.facing) - v3.dot(u0, this.facing)) * k, -1, 1),
+    };
+  }
+  // 휘두르기: 폰 회전이 빨라지는 순간을 잡고, 그 휘두름의 가장 빠른 값을 계속 갱신
+  _detectSwing(t) {
+    const w = v3.len(this.wHand || [0, 0, 0]);
+    if (!this.swingCur) {
+      if (w > EASY.swingOn) { this.swingCur = true; this.swing = { t, peak: w, used: false }; }
+    } else {
+      if (this.swing && w > this.swing.peak) this.swing.peak = w;
+      if (w < EASY.swingOff) this.swingCur = false;
+    }
   }
   get racket() { return this.hand === 'R' ? 'r' : 'l'; }
   get freeSide() { return this.hand === 'R' ? 'l' : 'r'; }
@@ -458,6 +483,7 @@ export class HumanPlayer {
   }
   update(now) {
     const t = now / 1000;
+    if (this.easy) this._detectSwing(t);
     const cam = this.cam;
     const R = this.racket, hs = R === 'r' ? 1 : -1;
     let J;
@@ -615,6 +641,7 @@ export class HumanPlayer {
   }
   // 토스 감지: 빈손이 위로 빠르게 올라가다 속도가 줄기 시작하면 그 순간 속도로 공을 놓음
   detectToss() {
+    if (this.easy) return null; // 간편 조작은 휘두르면 게임이 알아서 서브
     if (this.noCam) return this._phoneToss();
     const h = this.free.hist;
     if (h.length < 3) return null;

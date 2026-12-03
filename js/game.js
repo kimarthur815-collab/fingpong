@@ -7,6 +7,7 @@
 //  - 판정은 "다음에 쳐야 할 사람"의 화면이 한다(토스 중엔 서버). 판정 결과만 보내서 점수를 맞춘다.
 import { World, makePaddle, setPaddlePose, teleportPaddle, predict, v3, quat, TABLE, PADDLE } from './physics.js';
 import { ABIL, SLOW_SCALE, PICK_TIME, CPU_USE, applyAttack, decoys, wallReturn, draw3 } from './ability.js';
+import { EASY, shotSpeed, shotTarget, returnShot, serveShot } from './easy.js';
 import { Match, SIDE } from './rules.js';
 import { CpuPlayer, LEVELS } from './ai.js';
 import { proceduralJoints, JOINTS } from './body.js';
@@ -41,7 +42,7 @@ export class Game {
     this.level = level;
     this.pads.forEach((pd, i) => {
       if (this.kind[i] === 'human') pd.margin = this.help.margin;
-      if (this.kind[i] === 'remote') pd.enabled = false;
+      if (this.kind[i] === 'remote' || (this.kind[i] === 'human' && humans[i] && humans[i].easy)) pd.enabled = false; // 간편 조작은 라켓에 닿아도 안 침 (휘둘러야 침)
     });
     this.match = new Match({ firstServer, bestOf });
     this.rallyHits = 0;
@@ -106,6 +107,7 @@ export class Game {
   }
   _serveMsg() {
     const s = this.match.server;
+    if (this.kind[s] === 'human' && this.humans[s].easy) return `${s + 1}P 서브 — 폰을 휘두르세요 (기울기로 보낼 곳)`;
     if (this.kind[s] === 'human') return this.humans[s].noCam ? `${s + 1}P 서브 — 폰을 위로 툭 들어 공을 띄우세요` : `${s + 1}P 서브 — 공 안 든 손을 위로 올려 띄우세요`;
     if (this.kind[s] === 'cpu') return 'CPU 서브';
     return '상대 서브';
@@ -167,7 +169,7 @@ export class Game {
     if (m.phase === 'hold') this._serveHold(dt);
     this._magnet(dt);
     this._reach(dt);
-    const wallEv = this._wall(dt);
+    const wallEv = this._wall(dt) || this._easy();
     const events = W.step(dt);
     if (wallEv) events.unshift(wallEv);
     this._sounds(events);
@@ -350,7 +352,16 @@ export class Game {
   _serveHold(dt) {
     const s = this.match.server;
     this._holdBall();
-    if (this.kind[s] === 'human') {
+    const hs_ = this.humans[s];
+    if (this.kind[s] === 'human' && hs_.easy) {
+      // 간편 조작: 휘두르면 공을 띄우고, 떨어질 때 알아서 서브
+      const sw = hs_.swing;
+      if (sw && !sw.used && this.now / 1000 - sw.t < EASY.window && this.lastBallHand) {
+        sw.used = true;
+        this.easyServe = { who: s, y: this.world.ball.p[1] };
+        this._toss(this.world.ball.p.slice(), [0, 2.4, 0], true);
+      }
+    } else if (this.kind[s] === 'human') {
       const v = this.humans[s].detectToss();
       if (v && this.lastBallHand) this._toss(this.world.ball.p.slice(), v, true);
     } else if (this.kind[s] === 'cpu') {
@@ -468,7 +479,7 @@ export class Game {
     for (const i of [0, 1]) {
       const h = this.humans[i];
       if (this.kind[i] !== 'human' || !h) continue;
-      const R = h.noCam ? 0.35 : 0.1;
+      const R = h.easy ? 0.6 : h.noCam ? 0.35 : 0.1;
       let tgt = [0, 0, 0];
       const mine = W.live && (((m.phase === 'rally' || m.phase === 'serve') && m.toHit === i && m.bounced) || (m.phase === 'toss' && m.server === i && b.v[1] < 0.5));
       if (mine) {
@@ -485,6 +496,45 @@ export class Game {
       const k = 1 - Math.exp(-dt / 0.03);
       h.reachOff = v3.add(h.reachOff || [0, 0, 0], v3.mul(v3.sub(tgt, h.reachOff || [0, 0, 0]), k));
     }
+  }
+
+  // ---------- 간편 조작: 휘두르면 알아서 침 ----------
+  _easyHit(i, v, w, n) {
+    const W = this.world, b = W.ball;
+    const vin = b.v.slice(), win = b.w.slice(), p = b.p.slice();
+    W.setBall(p, v, w);
+    return { type: 'paddle', id: 'p' + i, t: W.t, p, n, vin, win, vout: v.slice(), wout: w.slice(), vpaddle: [0, 0, 0] };
+  }
+  _easy() {
+    const W = this.world, m = this.match, b = W.ball;
+    // 서브: 띄운 공이 손 높이까지 내려오면
+    const es = this.easyServe;
+    if (es && m.phase === 'toss' && m.server === es.who && W.live && b.v[1] < 0 && b.p[1] <= es.y + 0.05) {
+      this.easyServe = null;
+      const h = this.humans[es.who], side = SIDE[es.who];
+      const tl = h.tilt();
+      const v = serveShot(b.p, side, shotTarget(side, h.right, tl.lat, tl.fwd));
+      if (v) return this._easyHit(es.who, v, [0, 0, 0], [0, 0, -side]);
+      return null; // 못 찾으면 못 친 걸로
+    }
+    if (m.phase !== 'toss') this.easyServe = null;
+    // 리턴: 내 코트에 튄 공이 라켓 근처에 오고, 그 조금 전이나 그때 휘둘렀으면
+    if (!W.live || !(m.phase === 'rally' || m.phase === 'serve') || !m.bounced) return null;
+    const i = m.toHit;
+    const h = this.humans[i];
+    if (i < 0 || this.kind[i] !== 'human' || !h || !h.easy) return null;
+    const side = SIDE[i];
+    const pad = v3.sub(h.paddle.p, h.reachOff || [0, 0, 0]);
+    const dist = v3.len(v3.sub(b.p, pad));
+    const prev = (this._easyDist ||= [9, 9])[i];
+    this._easyDist[i] = dist;
+    const sw = h.swing;
+    if (!sw || sw.used || this.now / 1000 - sw.t > EASY.window || b.p[2] * side < 0) return null;
+    if (!(dist < EASY.near || (dist < EASY.far && dist > prev))) return null;
+    sw.used = true;
+    const tl = h.tilt();
+    const shot = returnShot(b.p, side, shotTarget(side, h.right, tl.lat, tl.fwd), shotSpeed(sw.peak));
+    return this._easyHit(i, shot.v, shot.w, [0, 0, -side]);
   }
 
   // ---------- 카메라 없이: 캐릭터 자동 이동 ----------

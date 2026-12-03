@@ -33,7 +33,7 @@ const app = {
 };
 window.__fingpong = { app, humans, net, tracker, scene3d }; // 테스트용
 // 경기 설정 (마지막 선택을 기억)
-app.settings = (() => { const d = { level: 'normal', bestOf: 1, help: 'strong', ability: false, noCam: false }; try { return { ...d, ...JSON.parse(localStorage.getItem('fingpong-settings') || '{}') }; } catch (e) { return d; } })();
+app.settings = (() => { const d = { level: 'normal', bestOf: 1, help: 'strong', ability: false, noCam: false, control: 'easy' }; try { return { ...d, ...JSON.parse(localStorage.getItem('fingpong-settings') || '{}') }; } catch (e) { return d; } })();
 const HELP_NAME = { strong: '강', weak: '약', off: '끔' };
 const shared = () => ({ bestOf: app.settings.bestOf, help: app.settings.help, ability: app.settings.ability }); // 온라인에서 방장이 정하는 값
 function saveSettings() { try { localStorage.setItem('fingpong-settings', JSON.stringify(app.settings)); } catch (e) { /* */ } }
@@ -118,7 +118,7 @@ document.querySelectorAll('[data-ab]').forEach((b) => {
   b.onclick = () => { app.settings.ability = b.dataset.ab === '1'; saveSettings(); syncMenuTabs(); };
 });
 syncMenuTabs();
-if (!app.settings.noCam) setTimeout(preloadModel, 300); // 메뉴를 보는 동안 미리 불러 둠
+if (!app.settings.noCam && app.settings.control !== 'easy') setTimeout(preloadModel, 300); // 메뉴를 보는 동안 미리 불러 둠
 document.querySelectorAll('.mbtn').forEach((b) => {
   b.onclick = () => {
     const mode = b.dataset.mode;
@@ -201,10 +201,12 @@ async function enterPrep(mode, localIndex) {
   applyCamMode();
 }
 // 카메라 쓰기 / 없이 하기. 카메라가 안 켜지면 저절로 '없이 하기'
-const noCamNow = () => !!(app.settings.noCam || app.camFailed);
+const easyNow = () => app.settings.control === 'easy';
+const noCamNow = () => !!(easyNow() || app.settings.noCam || app.camFailed);
 function applyCamMode() {
   const off = noCamNow();
-  for (const i of app.local) humans[i].setNoCam(off);
+  for (const i of app.local) { humans[i].setNoCam(off); humans[i].setEasy(easyNow()); }
+  if (easyNow()) { $('#camMsg').textContent = '간편 조작: 카메라 없이, 폰을 기울여 보낼 곳을 정하고 휘두르면 쳐요'; return; }
   if (off) {
     $('#camMsg').textContent = app.camFailed ? `카메라를 쓸 수 없어서 카메라 없이 해요 (${app.camFailed}). 캐릭터가 알아서 움직이고, 폰을 위로 툭 들면 서브 토스예요` : '카메라 없이 해요. 캐릭터가 알아서 공 쪽으로 움직이고, 폰을 위로 툭 들면 서브 토스예요';
     return;
@@ -252,7 +254,8 @@ function settingsRows() {
   const cur = (key) => (key === 'noCam' ? noCamNow() : app.settings[key]); // 카메라가 안 켜져서 저절로 바뀐 것도 보이게
   const seg = (key, val, label) => `<button class="seg ${cur(key) === val ? 'on' : ''}" data-set="${key}" data-val="${val}">${label}</button>`;
   let h = '';
-  h += `<div class="view-row" title="카메라 없이: 캐릭터가 알아서 공 쪽으로 움직이고, 폰을 위로 툭 들면 서브 토스"><span class="muted">카메라</span>${seg('noCam', false, '켜기')}${seg('noCam', true, '없이 하기')}</div>`;
+  h += `<div class="view-row" title="간편: 카메라 없이 폰 기울기(보낼 곳)와 휘두르기만 / 몸 따라하기: 라켓이 폰 움직임을 그대로 따라감"><span class="muted">조작</span>${seg('control', 'easy', '간편')}${seg('control', 'full', '몸 따라하기')}</div>`;
+  if (!easyNow()) h += `<div class="view-row" title="카메라 없이: 캐릭터가 알아서 공 쪽으로 움직이고, 폰을 위로 툭 들면 서브 토스"><span class="muted">카메라</span>${seg('noCam', false, '켜기')}${seg('noCam', true, '없이 하기')}</div>`;
   if (app.mode === 'cpu') h += `<div class="view-row"><span class="muted">CPU 난이도</span>${seg('level', 'easy', '쉬움')}${seg('level', 'normal', '보통')}${seg('level', 'hard', '어려움')}</div>`;
   if (app.mode === 'online' && net.remote && net.remote.guest) {
     h += `<div class="view-row"><span class="muted">경기 길이</span><span>${app.remoteBestOf || 1}게임 <small class="muted">(방장이 정해요)</small></span></div>`;
@@ -289,7 +292,7 @@ function buildPrepCards() {
           <li data-k="ready">준비 완료 <small>폰에서 누르기</small></li>
         </ul>
         <p class="perf muted" id="perf${i}" hidden></p>
-        <p class="tip" id="tip${i}" hidden>폰을 휘둘러 보세요. 캐릭터가 똑같이 따라 하면 잘 된 거예요.</p>
+        <p class="tip" id="tip${i}" hidden>${easyNow() ? '폰을 기울이면 보낼 곳, 휘두르면 쳐요. 나머지는 알아서 움직여요.' : '폰을 휘둘러 보세요. 캐릭터가 똑같이 따라 하면 잘 된 거예요.'}</p>
         ${i === app.local[0] ? settingsRows() : ''}
         <div class="view-row"><span class="muted">경기 시점</span>
           <button class="seg ${humans[i].view === 'fp' ? 'on' : ''}" data-view="fp" data-p="${i}">1인칭</button>
@@ -305,6 +308,7 @@ function buildPrepCards() {
       saveSettings();
       cols.querySelectorAll(`[data-set="${key}"]`).forEach((x) => x.classList.toggle('on', x.dataset.val === String(app.settings[key])));
       if (key === 'ability') syncMenuTabs();
+      if (key === 'control') { applyCamMode(); buildPrepCards(); return; }
       if (key === 'noCam') { app.camFailed = false; applyCamMode(); cols.querySelectorAll('[data-set="noCam"]').forEach((x) => x.classList.toggle('on', x.dataset.val === String(noCamNow()))); }
       if ((key === 'bestOf' || key === 'help' || key === 'ability') && app.mode === 'online' && net.remote) net.remote.send('settings', shared());
     };
