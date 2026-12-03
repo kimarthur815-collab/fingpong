@@ -24,6 +24,8 @@ window.addEventListener('keydown', () => sfx.unlock(), true);
 window.addEventListener('pointerdown', () => { if (app.game && app.game.state === 'replay') app.game.skipReplay(); });
 const net = new DisplayNet();
 const tracker = new PoseTracker();
+// 큰 파일은 기기에 저장 (sw.js)
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 const humans = [new HumanPlayer(0), new HumanPlayer(1)];
 const app = {
   screen: 'menu', mode: null, local: [0], game: null, remoteReady: false, starting: 0,
@@ -116,6 +118,7 @@ document.querySelectorAll('[data-ab]').forEach((b) => {
   b.onclick = () => { app.settings.ability = b.dataset.ab === '1'; saveSettings(); syncMenuTabs(); };
 });
 syncMenuTabs();
+if (!app.settings.noCam) setTimeout(preloadModel, 300); // 메뉴를 보는 동안 미리 불러 둠
 document.querySelectorAll('.mbtn').forEach((b) => {
   b.onclick = () => {
     const mode = b.dataset.mode;
@@ -208,18 +211,33 @@ function applyCamMode() {
   }
   startCam();
 }
+// 자세 인식 모델은 첫 화면부터 미리 불러 둠 (카메라와 동시에)
+function preloadModel() {
+  if (!app.modelP) {
+    const t0 = performance.now();
+    app.modelP = tracker.loadModel().then(() => { app.modelSec = (performance.now() - t0) / 1000; });
+    app.modelP.catch(() => { app.modelP = null; });
+  }
+  return app.modelP;
+}
 async function startCam() {
+  const t0 = performance.now();
+  const tick = setInterval(() => {
+    if (noCamNow()) return;
+    const sec = Math.round((performance.now() - t0) / 1000);
+    $('#camMsg').textContent = `${tracker.stream ? '자세 인식 준비 중' : '카메라를 켜는 중'}… ${sec}초${app.modelP && !tracker.ok ? ' (처음 한 번은 파일을 받느라 오래 걸려요)' : ''}`;
+  }, 250);
   try {
-    $('#camMsg').textContent = '카메라를 켜는 중…';
-    await tracker.startCamera();
-    $('#camMsg').textContent = '자세 인식 모델을 불러오는 중… (처음엔 10초쯤 걸려요)';
-    if (!tracker.ok) await tracker.loadModel();
+    const cam = tracker.startCamera().then(() => { app.camSec = (performance.now() - t0) / 1000; });
+    await Promise.all([cam, preloadModel()]);
     await tracker.setNumPoses(app.mode === 'local' ? 2 : 1);
+    clearInterval(tick);
     if (!noCamNow()) $('#camMsg').textContent = '';
     app.camError = null;
   } catch (e) {
     app.camError = e;
     app.camFailed = e && e.name === 'NotAllowedError' ? '카메라 권한 없음' : '카메라를 켤 수 없음';
+    clearInterval(tick);
     if (app.screen === 'prep') { applyCamMode(); document.querySelectorAll('[data-set="noCam"]').forEach((x) => x.classList.toggle('on', x.dataset.val === 'true')); }
   }
 }
@@ -330,7 +348,8 @@ function updatePrep(now) {
       perf.dataset.t = now;
       const st = h.status;
       const camMs = Math.round(st.camLag * 1000);
-      perf.innerHTML = `${h.noCam ? '카메라 없이' : `카메라 ${st.poseHz}회/초 · 지연 ${camMs}ms`} &nbsp;|&nbsp; 폰 ${st.phoneHz}회/초 · 지연 ${lat}ms &nbsp;|&nbsp; 화면 ${Math.round(app.fps || 0)}fps`
+      const prepT = app.camSec != null && app.modelSec != null ? ` <span class="muted">(준비: 카메라 ${app.camSec.toFixed(1)}초 · 인식 모델 ${app.modelSec.toFixed(1)}초)</span>` : '';
+      perf.innerHTML = `${h.noCam ? '카메라 없이' : `카메라 ${st.poseHz}회/초 · 지연 ${camMs}ms${prepT}`} &nbsp;|&nbsp; 폰 ${st.phoneHz}회/초 · 지연 ${lat}ms &nbsp;|&nbsp; 화면 ${Math.round(app.fps || 0)}fps`
         + (!h.noCam && st.poseHz && st.poseHz < 12 ? '<br>카메라 인식이 느려요. 라켓은 폰으로 바로 움직이니 괜찮지만, 몸 이동은 조금 늦을 수 있어요' : '');
     }
   }
