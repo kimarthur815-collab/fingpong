@@ -41,6 +41,7 @@ export const TUNE = {
   jointCut: 3.0, jointBeta: 0.8, // 관절 필터
   rootVelK: 0.5, // 몸 속도를 새 카메라 값 쪽으로 옮기는 비율
   bodyPredict: 0.1, // 카메라 지연만큼 몸 위치를 앞당기는 최대 시간(초)
+  blendTau: 0.03, // 새 카메라 값이 왔을 때 튀지 않고 이어지는 시간(초)
   autoSpeed: 3.2, // 카메라 없이: 캐릭터가 알아서 움직이는 최대 속도(m/s)
   phoneTossMin: 0.3, // 카메라 없이: 폰을 이 속도(m/s) 넘게 위로 들면 토스 준비
 };
@@ -503,6 +504,25 @@ export class HumanPlayer {
       const root = v3.add(cam.root, v3.mul([this.rootVel[0], 0, this.rootVel[2]], age));
       J = {};
       for (const k of JOINTS) J[k] = v3.add(root, cam.rel[k]);
+      // 새 카메라 값이 오면 지난 화면 자세에서 튀지 않게, 차이를 짧게 줄여 가며 이어 줌
+      const dtB = this.lastBlendT != null ? clamp(t - this.lastBlendT, 0, 0.1) : 0;
+      this.lastBlendT = t;
+      if (this.blendSeq !== this.camSeq) {
+        this.blendSeq = this.camSeq;
+        if (this.shownJ) {
+          this.blendOff = {};
+          for (const k of JOINTS) {
+            const d = v3.sub(this.shownJ[k], J[k]);
+            this.blendOff[k] = v3.len(d) < 0.5 ? v3.mul(d, Math.exp(-dtB / TUNE.blendTau)) : [0, 0, 0]; // 크게 튀면(사람 바뀜 등) 바로 따라감
+          }
+        }
+      } else if (this.blendOff) {
+        const f = Math.exp(-dtB / TUNE.blendTau);
+        for (const k of JOINTS) this.blendOff[k] = v3.mul(this.blendOff[k], f);
+      }
+      if (this.blendOff) for (const k of JOINTS) J[k] = v3.add(J[k], this.blendOff[k]);
+      this.shownJ = {};
+      for (const k of JOINTS) this.shownJ[k] = J[k];
     }
     const S = J[R + 'Sh'];
     const B = this._bodyFrame(J);
@@ -547,11 +567,16 @@ export class HumanPlayer {
         const dtCam = this.lastCamT != null ? clamp(cam.t - this.lastCamT, 0.01, 0.3) : 0.033;
         this.lastCamT = cam.t;
         this.usedCamSeq = this.camSeq;
-        if (cam.meas) {
-          const err = v3.sub(cam.meas, this._aAt(cam.t));
-          this.A = v3.add(this.A, v3.mul(err, 1 - Math.exp(-dtCam / TUNE.camTau)));
-        }
+        // 바로잡을 양만 정해 두고, 실제로는 매 프레임 조금씩 옮김 (카메라 값이 올 때 손이 툭 튀지 않게)
+        if (cam.meas) this.aErr = v3.sub(cam.meas, this._aAt(cam.t));
       }
+      if (this.aErr) {
+        const dtF = this.lastAErrT != null ? clamp(t - this.lastAErrT, 0, 0.1) : 0;
+        const step = v3.mul(this.aErr, 1 - Math.exp(-dtF / TUNE.camTau));
+        this.A = v3.add(this.A, step);
+        this.aErr = v3.sub(this.aErr, step);
+      }
+      this.lastAErrT = t;
       Wt = v3.add(S, this.A);
       Epref = J[R + 'El'];
       kPref = 6;
