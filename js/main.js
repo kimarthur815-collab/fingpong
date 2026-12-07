@@ -32,6 +32,7 @@ const app = {
   netReady: null, netError: null, camError: null, lastRemoteReadySent: null,
 };
 window.__fingpong = { app, humans, net, tracker, scene3d }; // 테스트용
+setTimeout(() => Object.assign(window.__fingpong, { startGame, showJudge, enterPrep })); // 테스트용 (화면 확인)
 // 경기 설정 (마지막 선택을 기억)
 app.settings = (() => { const d = { level: 'normal', bestOf: 1, help: 'strong', ability: false, noCam: false, control: 'easy' }; try { return { ...d, ...JSON.parse(localStorage.getItem('fingpong-settings') || '{}') }; } catch (e) { return d; } })();
 const HELP_NAME = { strong: '강', weak: '약', off: '끔' };
@@ -280,8 +281,8 @@ function buildPrepCards() {
     const url = net.code ? net.phoneUrl(slot) : null;
     col.innerHTML = `
       ${app.local.length === 2 ? `<div class="stage" id="stage${i}"></div>` : ''}
-      <div class="pcard">
-        <div class="pcard-h"><span class="dot" style="background:${PLAYER_COLORS[i].css}"></span><b>${i + 1}P</b>
+      <div class="pcard" style="--pc:${PLAYER_COLORS[i].css}">
+        <div class="pcard-h"><b>${i + 1}P</b>
           <span class="muted" style="margin-left:auto">${app.mode === 'local' ? (i === 0 ? '왼쪽에 서는 사람' : '오른쪽에 서는 사람') : ''}</span></div>
         <div class="qr" id="qr${i}">${url ? `<img src="${qrImg(url)}" alt="QR"><div><p><b>폰 카메라로 QR을 찍어 주세요</b></p><p class="muted">같은 와이파이면 더 빨라요</p><a href="${url}" target="_blank" rel="noopener">${url}</a></div>` : '<p>연결 서버에 접속하는 중…</p>'}</div>
         <ul class="checks" id="checks${i}" hidden>
@@ -352,8 +353,8 @@ function updatePrep(now) {
       perf.dataset.t = now;
       const st = h.status;
       const camMs = Math.round(st.camLag * 1000);
-      const prepT = app.camSec != null && app.modelSec != null ? ` <span class="muted">(준비: 카메라 ${app.camSec.toFixed(1)}초 · 인식 모델 ${app.modelSec.toFixed(1)}초)</span>` : '';
-      perf.innerHTML = `${h.noCam ? '카메라 없이' : `카메라 ${st.poseHz}회/초 · 지연 ${camMs}ms${prepT}`} &nbsp;|&nbsp; 폰 ${st.phoneHz}회/초 · 지연 ${lat}ms &nbsp;|&nbsp; 화면 ${Math.round(app.fps || 0)}fps`
+      const prepT = app.camSec != null && app.modelSec != null ? ` <small>(준비: 카메라 ${app.camSec.toFixed(1)}초, 인식 모델 ${app.modelSec.toFixed(1)}초)</small>` : '';
+      perf.innerHTML = `<span>${h.noCam ? '카메라 없이' : `카메라 ${st.poseHz}회/초, 지연 ${camMs}ms${prepT}`}</span><span>폰 ${st.phoneHz}회/초, 지연 ${lat}ms</span><span>화면 ${Math.round(app.fps || 0)}fps</span>`
         + (!h.noCam && st.poseHz && st.poseHz < 12 ? '<br>카메라 인식이 느려요. 라켓은 폰으로 바로 움직이니 괜찮지만, 몸 이동은 조금 늦을 수 있어요' : '');
     }
   }
@@ -416,6 +417,7 @@ function startGame(firstServer, bestOf) {
       if (e.type === 'hit' && !app.ability && app.local.includes(e.who) && app.game.kind[e.who] === 'human') Records.hit(e.speed, e.spin, app.mode); // 능력 탁구 타구는 기록 안 함
       if (e.type === 'fx' && e.p) { scene3d.impact(e.p, 16); if (e.id === 'wall') sfx.hit(12); }
       if (e.type === 'picked' || e.type === 'arm') sfx.point();
+      if (e.type === 'judge' && app.local.includes(e.who)) showJudge(e);
       if (e.type === 'hit') {
         sfx.hit(e.power);
         scene3d.impact(e.p, e.power);
@@ -429,6 +431,8 @@ function startGame(firstServer, bestOf) {
   });
   show('hud');
   $('#splitLine').hidden = app.mode !== 'local';
+  $('#hud').classList.toggle('two', app.mode === 'local');
+  for (const i of [0, 1]) $(`#judge${i}`).hidden = true;
   sendPhones({ type: 'screen', screen: 'game' });
   sendPhones({ type: 'score', score: [0, 0] });
 }
@@ -444,12 +448,36 @@ function name(i) {
   if (app.mode === 'online') return i === app.localIndex ? `나 (${i + 1}P)` : `상대 (${i + 1}P)`;
   return `${i + 1}P`;
 }
+// 타이밍 판정 도장: 그 사람 화면 위쪽 가운데. EARLY/LATE는 GREAT·GOOD·BAD 밑에, 콤보는 2부터 오른쪽에
+const judgeTimers = [0, 0];
+function showJudge(e) {
+  const el = $(`#judge${e.who}`);
+  const split = app.mode === 'local';
+  el.style.left = split ? (e.who === 0 ? '25%' : '75%') : '50%';
+  const late = e.dt != null && e.dt < 0, ms = e.dt != null ? Math.round(Math.abs(e.dt)) : null;
+  const side = e.grade !== 'PERFECT' && ms != null && e.grade !== 'MISS'
+    ? `<b class="${late ? 'late' : 'early'}">${late ? 'LATE' : 'EARLY'}</b><span>${ms}ms</span>`
+    : e.noSwing ? '<span>안 휘두름</span>' : e.grade === 'MISS' ? '<span>헛스윙</span>' : '';
+  el.className = `judge ${e.grade}`;
+  el.innerHTML = `<div class="jw">${e.grade}</div>${side ? `<div class="sub">${side}</div>` : ''}`
+    + (e.combo >= 2 ? `<div class="combo"><b class="num">${e.combo}</b><span>콤보</span></div>` : '');
+  el.hidden = false;
+  void el.offsetWidth; // 다시 그려서 등장 움직임을 처음부터
+  el.classList.add('go');
+  clearTimeout(judgeTimers[e.who]);
+  judgeTimers[e.who] = setTimeout(() => { el.classList.add('out'); judgeTimers[e.who] = setTimeout(() => { el.hidden = true; }, 260); }, 620);
+  sfx.judge(e.grade, e.combo);
+  if (app.game && app.game.kind[e.who] === 'human') net.sendPhone(slotOf(e.who), { type: 'judge', grade: e.grade, combo: e.combo });
+}
 function updateHud() {
   const g = app.game;
   const m = g.match;
-  const srv = (i) => `<span class="srv ${m.server === i && g.state !== 'over' ? '' : 'off'}"></span>`;
-  const gm = (i) => (m.bestOf > 1 ? `<span class="gm">${m.games[i]}</span>` : '');
-  $('#score').innerHTML = `<span class="nm">${srv(0)}${name(0)}</span>${gm(0)}${m.score[0]} : ${m.score[1]}${gm(1)}<span class="nm">${name(1)}${srv(1)}</span>`;
+  // 중계 점수 표: 선수마다 한 줄 (색 탭 · 이름 · 서브 공 · 게임 수 · 점수). 앞선 쪽 점수 칸은 노랑
+  const row = (i) => `<div class="sr${m.score[i] > m.score[1 - i] ? ' lead' : ''}" style="--pc:${PLAYER_COLORS[i].css}"><i class="tab"></i><span class="nm">${name(i)}</span>`
+    + `<span class="srv ${m.server === i && g.state !== 'over' ? '' : 'off'}"></span>${m.bestOf > 1 ? `<span class="gm">${m.games[i]}</span>` : '<span></span>'}<b class="pt">${m.score[i]}</b></div>`;
+  const html = row(0) + row(1);
+  const sc = $('#score');
+  if (sc.dataset.h !== html) { sc.dataset.h = html; sc.innerHTML = html; }
   const msg = $('#msg');
   msg.textContent = g.message;
   msg.classList.toggle('big', g.state === 'countdown');

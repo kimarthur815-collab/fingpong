@@ -3,57 +3,68 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<meta name="theme-color" content="#0e1116">
+<meta name="theme-color" content="#070c1c">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ccircle cx=%2212%22 cy=%2212%22 r=%2210%22 fill=%22%23e5483b%22/%3E%3Ccircle cx=%2226%22 cy=%227%22 r=%223%22 fill=%22%23fff%22/%3E%3C/svg%3E">
 <title>FINGPONG 컨트롤러</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <style>
-  :root { --bg:#0e1116; --fg:#f2f2ee; --mut:#9aa0a6; --ac:#e5483b; --ok:#3fb27f; --card:#181c23; --bd:#2a303a; }
+  @font-face { font-family: "Big Shoulders Display"; font-weight: 900; font-display: swap; src: url(vendor/fonts/big-shoulders-display-latin-900-normal.woff2) format("woff2"); }
+  /* 화면 기기와 같은 중계 그래픽: 펜스 남색 판, 흰 글자, 주 버튼은 신호 노랑 */
+  :root { --night:#070c1c; --navy:#12234a; --navy2:#1a3163; --line:#2c4a86; --chalk:#f4f6fa; --steel:#93a0b9; --blue:#2a6ad4; --sig:#ffcf33; --clay:#c2412f; --ok:#3ccf8e;
+    --num: "Big Shoulders Display", "Pretendard Variable", sans-serif; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg);
-    font: 17px/1.45 -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+  html, body { margin:0; height:100%; background:var(--night); color:var(--chalk);
+    font: 17px/1.45 "Pretendard Variable", Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
     -webkit-user-select:none; user-select:none; overscroll-behavior:none; touch-action:manipulation; }
-  main { min-height:100%; display:flex; flex-direction:column; gap:14px;
-    padding: calc(16px + env(safe-area-inset-top)) 18px calc(18px + env(safe-area-inset-bottom)); }
-  header { display:flex; justify-content:space-between; align-items:baseline; letter-spacing:.08em; }
-  header b { font-size:20px; }
-  #slot { font-weight:700; padding:3px 10px; border-radius:20px; background:var(--card); border:1px solid var(--bd); }
-  section { display:flex; flex-direction:column; gap:14px; flex:1; }
-  .card { background:var(--card); border:1px solid var(--bd); border-radius:16px; padding:14px 16px; }
-  .big { font: inherit; font-size:21px; font-weight:700; border:0; border-radius:16px; padding:22px 16px;
-    background:var(--ac); color:#fff; width:100%; }
-  .big:active { transform: scale(.98); }
-  .big.alt { background:#2b313b; }
-  .big.alt.on { background:var(--ok); }
-  .row { display:flex; gap:10px; }
-  .seg { flex:1; font:inherit; font-weight:600; padding:14px; border-radius:14px; border:1px solid var(--bd);
-    background:var(--card); color:var(--mut); }
-  .seg.on { color:#fff; border-color:#fff; }
-  #status { font-weight:700; }
+  main { min-height:100%; display:flex; flex-direction:column; gap:12px;
+    padding: calc(14px + env(safe-area-inset-top)) 16px calc(18px + env(safe-area-inset-bottom)); }
+  header { display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--line); padding-bottom:10px; }
+  header b { font: 900 30px/1 var(--num); letter-spacing:.01em; }
+  #slot { font: 900 22px/1 var(--num); padding:4px 12px 2px; background:var(--chalk); color:var(--night); }
+  section { display:flex; flex-direction:column; gap:12px; flex:1; }
+  .card { background:var(--navy); border:1px solid var(--line); border-left:5px solid var(--line); padding:12px 14px; }
+  .big { font: inherit; font-size:21px; font-weight:800; border:0; border-radius:2px; padding:22px 16px; background:var(--sig); color:var(--night); width:100%; }
+  .big:active { filter: brightness(.92); }
+  .big.alt { background:var(--navy2); color:var(--chalk); border:1px solid var(--line); }
+  .big.alt.on { background:var(--ok); color:var(--night); border-color:var(--ok); }
+  .row { display:flex; gap:0; border:1px solid var(--line); }
+  .seg { flex:1; font:inherit; font-weight:700; padding:13px; border:0; border-radius:0; background:var(--navy); color:var(--steel); border-bottom:4px solid transparent; }
+  .seg + .seg { border-left:1px solid var(--line); }
+  .seg.on { color:var(--chalk); border-bottom-color:var(--sig); }
+  #status { font-weight:800; }
   #status.ok { color:var(--ok); }
-  .hint { color:var(--mut); font-size:15px; }
-  #score { text-align:center; font-size:44px; font-weight:800; letter-spacing:.06em; }
+  .hint { color:var(--steel); font-size:15px; }
+  #score { text-align:center; font: 900 76px/1 var(--num); letter-spacing:.04em; font-variant-numeric: tabular-nums; padding:6px 0 0; }
+  /* 마지막 타이밍 판정 */
+  #jd { min-height:58px; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+  #jd b { position:relative; font: 900 40px/1 var(--num); padding:4px 24px 0; color:var(--night); isolation:isolate; }
+  #jd b::before { content:''; position:absolute; inset:0; z-index:-1; background:var(--jc, transparent); transform:skewX(-14deg); }
+  #jd span { margin-top:4px; font-weight:800; color:var(--sig); }
+  #jd.PERFECT { --jc:var(--sig); } #jd.GREAT { --jc:var(--blue); } #jd.GREAT b { color:var(--chalk); }
+  #jd.GOOD { --jc:var(--chalk); } #jd.BAD { --jc:#59647a; } #jd.BAD b { color:var(--chalk); }
+  #jd.MISS b { color:var(--clay); }
   #game[hidden], #check[hidden], #start[hidden], #main[hidden], #skip[hidden] { display:none; }
-  #skip { margin: 8px 0 14px; }
+  #skip { margin: 4px 0 10px; }
   /* 능력 탁구 */
   #abil[hidden], #draft[hidden] { display:none; }
-  #abil { display:grid; grid-template-columns: 1fr 1fr; gap:10px; }
-  .ab { font:inherit; font-weight:700; font-size:17px; border-radius:16px; border:2px solid var(--bd); background:var(--card); color:#fff;
-    padding:16px 8px; min-height:76px; }
-  .ab small { display:block; font-weight:500; font-size:12px; color:var(--mut); margin-top:2px; }
-  .ab.atk { border-color:#7a3a2a; } .ab.def { border-color:#2a4a7a; }
-  .ab.on { background:var(--ac); border-color:#fff; } .ab.on small { color:#fff; }
-  .ab.def.on { background:#2f6fd0; }
+  #abil { display:grid; grid-template-columns: 1fr 1fr; gap:8px; }
+  .ab { font:inherit; font-weight:800; font-size:17px; border-radius:0; border:1px solid var(--line); border-top:5px solid var(--line); background:var(--navy); color:var(--chalk);
+    padding:14px 8px; min-height:76px; }
+  .ab small { display:block; font-weight:500; font-size:12px; color:var(--steel); margin-top:2px; }
+  .ab.atk { border-top-color:var(--clay); } .ab.def { border-top-color:var(--blue); }
+  .ab.on { background:var(--clay); } .ab.on small { color:var(--chalk); }
+  .ab.def.on { background:var(--blue); }
   .ab:disabled { opacity:.38; }
-  #draft { position:fixed; inset:0; background:rgba(8,10,14,.96); z-index:5; display:flex; flex-direction:column; gap:12px;
-    padding: calc(20px + env(safe-area-inset-top)) 18px calc(20px + env(safe-area-inset-bottom)); }
+  #draft { position:fixed; inset:0; background:rgba(7,12,28,.97); z-index:5; display:flex; flex-direction:column; gap:12px;
+    padding: calc(20px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom)); }
   #draft h2 { margin:0 0 4px; font-size:22px; }
-  .pick { font:inherit; text-align:left; border-radius:18px; border:2px solid var(--bd); background:var(--card); color:#fff; padding:16px; flex:1; }
-  .pick b { font-size:22px; display:block; } .pick span { color:var(--mut); font-size:15px; }
-  .pick.atk b { color:#ff8a65; } .pick.def b { color:#7fb2ff; }
+  .pick { font:inherit; text-align:left; border-radius:0; border:1px solid var(--line); border-top:5px solid var(--line); background:var(--navy); color:var(--chalk); padding:16px; flex:1; }
+  .pick b { font-size:22px; display:block; } .pick span { color:var(--steel); font-size:15px; }
+  .pick.atk { border-top-color:var(--clay); } .pick.def { border-top-color:var(--blue); }
 </style>
 <script src="vendor/peerjs.min.js"></script>
-<script type="importmap" id="vmap">{"imports": {"./js/ability.js": "./js/ability.js?v=4ffde7b1", "./js/ai-worker.js": "./js/ai-worker.js?v=4ffde7b1", "./js/ai.js": "./js/ai.js?v=4ffde7b1", "./js/arm.js": "./js/arm.js?v=4ffde7b1", "./js/avatar.js": "./js/avatar.js?v=4ffde7b1", "./js/body.js": "./js/body.js?v=4ffde7b1", "./js/device.js": "./js/device.js?v=4ffde7b1", "./js/easy.js": "./js/easy.js?v=4ffde7b1", "./js/game.js": "./js/game.js?v=4ffde7b1", "./js/main.js": "./js/main.js?v=4ffde7b1", "./js/net.js": "./js/net.js?v=4ffde7b1", "./js/phone.js": "./js/phone.js?v=4ffde7b1", "./js/physics.js": "./js/physics.js?v=4ffde7b1", "./js/pose-worker.js": "./js/pose-worker.js?v=4ffde7b1", "./js/pose.js": "./js/pose.js?v=4ffde7b1", "./js/records.js": "./js/records.js?v=4ffde7b1", "./js/rules.js": "./js/rules.js?v=4ffde7b1", "./js/scene.js": "./js/scene.js?v=4ffde7b1", "./js/sfx.js": "./js/sfx.js?v=4ffde7b1", "./vendor/mediapipe/vision_bundle.js": "./vendor/mediapipe/vision_bundle.js?v=4ffde7b1", "./vendor/qrcode.js": "./vendor/qrcode.js?v=4ffde7b1", "./vendor/three.min.js": "./vendor/three.min.js?v=4ffde7b1"}}</script>
-<script type="module" src="js/phone.js?v=4ffde7b1"></script>
+<script type="importmap" id="vmap">{"imports": {"./js/ability.js": "./js/ability.js?v=0f1a9914", "./js/ai-worker.js": "./js/ai-worker.js?v=0f1a9914", "./js/ai.js": "./js/ai.js?v=0f1a9914", "./js/arm.js": "./js/arm.js?v=0f1a9914", "./js/avatar.js": "./js/avatar.js?v=0f1a9914", "./js/body.js": "./js/body.js?v=0f1a9914", "./js/device.js": "./js/device.js?v=0f1a9914", "./js/easy.js": "./js/easy.js?v=0f1a9914", "./js/game.js": "./js/game.js?v=0f1a9914", "./js/judge.js": "./js/judge.js?v=0f1a9914", "./js/main.js": "./js/main.js?v=0f1a9914", "./js/net.js": "./js/net.js?v=0f1a9914", "./js/phone.js": "./js/phone.js?v=0f1a9914", "./js/physics.js": "./js/physics.js?v=0f1a9914", "./js/pose-worker.js": "./js/pose-worker.js?v=0f1a9914", "./js/pose.js": "./js/pose.js?v=0f1a9914", "./js/records.js": "./js/records.js?v=0f1a9914", "./js/rules.js": "./js/rules.js?v=0f1a9914", "./js/scene.js": "./js/scene.js?v=0f1a9914", "./js/sfx.js": "./js/sfx.js?v=0f1a9914", "./vendor/mediapipe/vision_bundle.js": "./vendor/mediapipe/vision_bundle.js?v=0f1a9914", "./vendor/qrcode.js": "./vendor/qrcode.js?v=0f1a9914", "./vendor/three.min.js": "./vendor/three.min.js?v=0f1a9914"}}</script>
+<script type="module" src="js/phone.js?v=0f1a9914"></script>
 </head>
 <body>
 <main>
@@ -77,9 +88,10 @@
     </div>
     <div id="game" hidden>
       <div id="score">0 : 0</div>
+      <div id="jd"></div>
       <div id="abil" hidden></div>
       <button id="skip" class="big" hidden>리플레이 건너뛰기</button>
-      <p class="hint" style="text-align:center">라켓이 틀어졌으면 편한 자세로 쥐고 다시 누르세요</p>
+      <p class="hint" style="text-align:center">라켓이 틀어졌으면 준비 자세로 쥐고 다시 누르세요</p>
       <button id="calib2" class="big alt">영점 다시 맞추기</button>
     </div>
   </section>

@@ -9,10 +9,12 @@ import { World, makePaddle, setPaddlePose, teleportPaddle, predict, v3, quat, TA
 import { ABIL, SLOW_SCALE, PICK_TIME, CPU_USE, applyAttack, decoys, wallReturn, draw3 } from './ability.js';
 import { EASY, shotSpeed, shotTarget, returnShot, serveShot } from './easy.js';
 import { Match, SIDE } from './rules.js';
+import { shapeShot, comboOk, JUDGE } from './judge.js';
+import { landing } from './ability.js';
 import { CpuPlayer, LEVELS } from './ai.js';
 import { proceduralJoints, JOINTS } from './body.js';
 
-const HL = TABLE.L / 2;
+const HL = TABLE.L / 2, HW = TABLE.W / 2;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 export const HIT_ASSIST = 0.035; // 타격 보정: 라켓 판 가장자리를 3.5cm 넓혀서 판정 (임시값)
 // 도움 단계 (임시값): speed = 게임 속도(물리 시간만 느리게, 공 궤적 모양은 그대로),
@@ -120,6 +122,7 @@ export class Game {
   update(now, dtReal) {
     const W = this.world;
     this.now = now;
+    this._pendingJudges(now); // 늦게 정해지는 판정은 득점 뒤에도 마저 보여 줌
     const dt = dtReal * this.effSpeed; // 게임 속 시간
     if (this.ab) this._padSizes();
     // 라켓
@@ -179,6 +182,8 @@ export class Game {
     for (const e of events) {
       if (e.type === 'paddle') {
         const who = e.id === 'p0' ? 0 : 1;
+        // 타이밍 판정 (내 손의 사람만): 헛스윙이면 공이 라켓을 그냥 지나감
+        if (this.kind[who] === 'human' && !e.wall && !e.easy && this._judgeHit(who, e, now, W, m.phase === 'toss') === 'miss') continue;
         if (this.ab) this._abHit(who, e, m.phase === 'toss');
         const power = Math.abs(v3.dot(v3.sub(e.vin, e.vpaddle), e.n)); // 라켓에 부딪힌 속도
         this._countHit(v3.len(e.vout));
@@ -305,6 +310,69 @@ export class Game {
       else if (e.type === 'net') this.onEvent({ type: 'net', speed: v3.len(e.vin) });
     }
   }
+  // ---------- 타이밍 판정 ----------
+  _judgeHit(who, e, now, W, isServe) {
+    const h = this.humans[who];
+    if (!h || !h.swingT) return null;
+    // 맞은 순간을 실제 시각으로 (게임 속 시간은 도움 설정으로 느릴 수 있음) + 화면에 보이기까지의 지연
+    const tHit = (now + ((e.t - W.t) * 1000) / this.effSpeed) / 1000 + (h.lead || 0);
+    const j = h.swingT.judge(tHit);
+    if (!j.final) {
+      // 늦게 휘두르는 중일 수 있음: 공은 그대로 보내고, 폰 값이 오면 판정해서 그때 공을 바꿈
+      (this.pendJ ||= []).push({ who, tHit, hits: this.rallyHits + 1, isServe, tEnd: tHit + JUDGE.lateWait + 0.12 });
+      return 'pending';
+    }
+    this._noteJudge(who, j);
+    const dtW = Math.max(0, W.t - e.t);
+    if (j.grade === 'MISS') {
+      // 헛스윙: 맞기 전 공으로 되돌리고, 이 라켓은 잠깐 공을 통과시킴
+      W.setBall(v3.add(e.p, v3.mul(e.vin, dtW)), e.vin, e.win);
+      this.pads[who].cooldown = 0.3;
+      return 'miss';
+    }
+    const s = this._shapeBall(who, j.grade, isServe, e.p, e.vout, e.wout);
+    W.setBall(v3.add(e.p, v3.mul(s.v, dtW)), s.v, s.w);
+    e.vout = s.v.slice(); e.wout = s.w.slice();
+    return j.grade;
+  }
+  // 판정대로 공을 바꿈. PERFECT: 상대 코트에 안 들어가는 공이면 들어가게 (서브는 그대로)
+  _shapeBall(who, grade, isServe, p, v0, w0) {
+    let v = shapeShot(v0, grade), w = w0;
+    if (grade === 'PERFECT' && !isServe) {
+      const side = SIDE[who];
+      const l = landing({ p, v, w });
+      if (!l || l.side !== -side || l.net) {
+        const tx = l ? Math.max(-HW * 0.8, Math.min(HW * 0.8, l.p[0])) : 0;
+        const tz = -side * (l ? Math.max(HL * 0.3, Math.min(HL * 0.88, Math.abs(l.p[2]))) : HL * 0.6);
+        const shot = returnShot(p, side, [tx, tz], Math.max(4, Math.hypot(v[0], v[2])));
+        v = shot.v; w = shot.w;
+      }
+    }
+    return { v, w };
+  }
+  // 늦게 정해진 판정: 폰 값이 오면 판정하고, 공이 아직 그 타구 그대로 가는 중이면 판정대로 바꿈 (온라인이면 상대에게도)
+  _pendingJudges(now) {
+    if (!this.pendJ || !this.pendJ.length) return;
+    const W = this.world, m = this.match;
+    this.pendJ = this.pendJ.filter((pj) => {
+      const h = this.humans[pj.who];
+      const j = h.swingT.judge(pj.tHit);
+      if (!j.final && now / 1000 < pj.tEnd) return true;
+      this._noteJudge(pj.who, j);
+      if (!j.noSwing && this.state === 'play' && W.live && this.rallyHits === pj.hits && m.lastHitter === pj.who && !m.bounced) { // 안 휘두른 공(막기)은 이미 약하니 그대로
+        const s = this._shapeBall(pj.who, j.grade, pj.isServe, W.ball.p, W.ball.v, W.ball.w);
+        W.setBall(W.ball.p, s.v, s.w);
+        if (this.online) this.net.remote.send('adj', { T: this.sharedNow(now), p: W.ball.p, v: s.v, w: s.w });
+        this._afterHit(pj.who); // CPU는 바뀐 공으로 다시 계획
+      }
+      return false;
+    });
+  }
+  _noteJudge(who, j) {
+    this.combo ||= [0, 0];
+    this.combo[who] = comboOk(j.grade) ? this.combo[who] + 1 : 0;
+    this.onEvent({ type: 'judge', who, grade: j.grade, dt: j.dt, noSwing: j.noSwing, combo: this.combo[who] });
+  }
   _countHit(speed) {
     this.rallyHits++;
     this.lastHitSpeed = speed;
@@ -402,6 +470,17 @@ export class Game {
       this._catchUp(d.T, d.p, d.v, [0, 0, 0], now);
       this.match.toss();
       this._say('', 0);
+    } else if (d.type === 'adj') {
+      // 상대 타구가 늦은 판정으로 바뀜: 공 상태만 맞춤 (타구로 세지 않음)
+      if (this.state !== 'play') return;
+      const ev = this._catchUp(d.T, d.p, d.v, d.w, now);
+      let res = null;
+      for (const x of ev) {
+        if (res || !this.iJudge()) break;
+        const r = this.match.onEvent(x);
+        if (r && (r.point !== undefined || r.let)) res = r;
+      }
+      if (res) this._result(res);
     } else if (d.type === 'hit') {
       const ev = this._catchUp(d.T, d.p, d.v, d.w, now);
       const e = { type: 'paddle', id: 'p' + d.by, p: d.p, vin: d.vin, win: d.win, vout: d.v, wout: d.w };
@@ -505,7 +584,7 @@ export class Game {
     const W = this.world, b = W.ball;
     const vin = b.v.slice(), win = b.w.slice(), p = b.p.slice();
     W.setBall(p, v, w);
-    return { type: 'paddle', id: 'p' + i, t: W.t, p, n, vin, win, vout: v.slice(), wout: w.slice(), vpaddle: [0, 0, 0] };
+    return { type: 'paddle', id: 'p' + i, t: W.t, p, n, vin, win, vout: v.slice(), wout: w.slice(), vpaddle: [0, 0, 0], easy: true }; // easy: 판정은 _easy에서 (자동 서브는 판정 없음)
   }
   _easy() {
     const W = this.world, m = this.match, b = W.ball;
@@ -534,8 +613,20 @@ export class Game {
     if (!sw || sw.used || this.now / 1000 - sw.t > EASY.window || b.p[2] * side < 0) return null;
     if (!(dist < EASY.near || (dist < EASY.far && dist > prev))) return null;
     sw.used = true;
+    // 타이밍 판정: 공이 라켓에 가장 가까워지는 때 vs 휘두르는 가장 빠른 순간
+    const rel = v3.sub(b.p, pad), sp2 = v3.dot(b.v, b.v);
+    const tCpa = sp2 > 0.01 ? Math.max(0, Math.min(0.3, -v3.dot(rel, b.v) / sp2)) : 0;
+    const tHit = (this.now + (tCpa * 1000) / this.effSpeed) / 1000 + (h.lead || 0);
+    let j = h.swingT ? h.swingT.judge(tHit) : { grade: 'GREAT', dt: 0, final: true };
+    if (!j.final) { (this.pendJ ||= []).push({ who: i, tHit, hits: this.rallyHits + 1, isServe: false, tEnd: tHit + JUDGE.lateWait + 0.12 }); j = { grade: 'GREAT' }; } else this._noteJudge(i, j);
+    if (j.grade === 'MISS') return null; // 헛스윙: 공이 그냥 지나감
     const tl = h.tilt();
-    const shot = returnShot(b.p, side, shotTarget(side, h.right, tl.lat, tl.fwd), shotSpeed(sw.peak));
+    const tgt = shotTarget(side, h.right, tl.lat, tl.fwd);
+    // 판정에 따라: PERFECT 더 세게, GOOD 조금 빗나감, BAD 약하고 많이 빗나감(아웃 날 수 있음)
+    const spread = { GOOD: 0.12, BAD: 0.45 }[j.grade] || 0;
+    const aimAt = [tgt[0] + (Math.random() * 2 - 1) * spread, tgt[1] + (Math.random() * 2 - 1) * spread];
+    const spd = j.grade === 'PERFECT' ? Math.min(EASY.speedMax, shotSpeed(sw.peak) + 1.5) : j.grade === 'GOOD' ? Math.max(EASY.speedMin, shotSpeed(sw.peak) - 1) : j.grade === 'BAD' ? EASY.speedMin : shotSpeed(sw.peak);
+    const shot = returnShot(b.p, side, aimAt, spd);
     return this._easyHit(i, shot.v, shot.w, [0, 0, -side]);
   }
 

@@ -10,6 +10,7 @@ import { SIDE } from './rules.js';
 import { quatFromBasis } from './ai.js';
 import { solveArm, restPose, restElbow, handFrame, handAxis, armViolation } from './arm.js';
 import { EASY } from './easy.js';
+import { SwingTracker } from './judge.js';
 
 const HL = TABLE.L / 2;
 // 마네킹 치수(m) — 키 약 1.78m
@@ -146,6 +147,7 @@ export class HumanPlayer {
     this.vBHist = [];
     this.leverR = [0, 0, 0];
     this.hasAccel = false;
+    this.swingT = new SwingTracker(); // 타이밍 판정용 휘두르기 기록
     this.status = { body: false, bodyMsg: '카메라에 몸이 안 보여요', phone: false, calibrated: false, latency: 0, camLag: 0, poseHz: 0, phoneHz: 0 };
     this.rate = { pose: [], phone: [] };
     // 카메라 없이: 몸은 자동으로 움직이고(autoTarget은 게임이 정함), 라켓은 폰으로만
@@ -263,10 +265,16 @@ export class HumanPlayer {
     if (!s) return;
     if (this.heading === null) this.calibrate(s); // 첫 샘플로 임시 영점
     const queue = link.queue || [];
-    while (queue.length) { const x = queue.shift(); this._integrateAccel(x, net.sampleTime(link, x) / 1000); this.status.phoneHz = this._hz('phone', now / 1000); }
+    while (queue.length) {
+      const x = queue.shift(), tx = net.sampleTime(link, x) / 1000;
+      if (x.w) this.swingT.add(tx, v3.len(x.w));
+      this._integrateAccel(x, tx);
+      this.status.phoneHz = this._hz('phone', now / 1000);
+    }
     const ts = net.sampleTime(link) / 1000;
     if (s.t !== this.lastSampleT) {
       this.lastSampleT = s.t;
+      if (s.w) this.swingT.add(ts, v3.len(s.w));
       const qg = this._handQ(s.q);
       const wEarth = quat.rotate(s.q, s.w);
       const wNew = quat.rotate(this.qM, wEarth);

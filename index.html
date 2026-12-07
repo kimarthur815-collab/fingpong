@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<meta name="theme-color" content="#07080b">
+<meta name="theme-color" content="#070c1c">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -11,10 +11,11 @@
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ccircle cx=%2212%22 cy=%2212%22 r=%2210%22 fill=%22%23e5483b%22/%3E%3Crect x=%2219%22 y=%2219%22 width=%225%22 height=%2211%22 rx=%222%22 transform=%22rotate(-45 21 24)%22 fill=%22%23c9a06a%22/%3E%3Ccircle cx=%2226%22 cy=%227%22 r=%223%22 fill=%22%23fff%22/%3E%3C/svg%3E">
 <title>FINGPONG</title>
-<link rel="stylesheet" href="css/style.css?v=4ffde7b1">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="css/style.css?v=0f1a9914">
 <script src="vendor/peerjs.min.js"></script>
-<script type="importmap" id="vmap">{"imports": {"./js/ability.js": "./js/ability.js?v=4ffde7b1", "./js/ai-worker.js": "./js/ai-worker.js?v=4ffde7b1", "./js/ai.js": "./js/ai.js?v=4ffde7b1", "./js/arm.js": "./js/arm.js?v=4ffde7b1", "./js/avatar.js": "./js/avatar.js?v=4ffde7b1", "./js/body.js": "./js/body.js?v=4ffde7b1", "./js/device.js": "./js/device.js?v=4ffde7b1", "./js/easy.js": "./js/easy.js?v=4ffde7b1", "./js/game.js": "./js/game.js?v=4ffde7b1", "./js/main.js": "./js/main.js?v=4ffde7b1", "./js/net.js": "./js/net.js?v=4ffde7b1", "./js/phone.js": "./js/phone.js?v=4ffde7b1", "./js/physics.js": "./js/physics.js?v=4ffde7b1", "./js/pose-worker.js": "./js/pose-worker.js?v=4ffde7b1", "./js/pose.js": "./js/pose.js?v=4ffde7b1", "./js/records.js": "./js/records.js?v=4ffde7b1", "./js/rules.js": "./js/rules.js?v=4ffde7b1", "./js/scene.js": "./js/scene.js?v=4ffde7b1", "./js/sfx.js": "./js/sfx.js?v=4ffde7b1", "./vendor/mediapipe/vision_bundle.js": "./vendor/mediapipe/vision_bundle.js?v=4ffde7b1", "./vendor/qrcode.js": "./vendor/qrcode.js?v=4ffde7b1", "./vendor/three.min.js": "./vendor/three.min.js?v=4ffde7b1"}}</script>
-<script type="module" src="js/main.js?v=4ffde7b1"></script>
+<script type="importmap" id="vmap">{"imports": {"./js/ability.js": "./js/ability.js?v=0f1a9914", "./js/ai-worker.js": "./js/ai-worker.js?v=0f1a9914", "./js/ai.js": "./js/ai.js?v=0f1a9914", "./js/arm.js": "./js/arm.js?v=0f1a9914", "./js/avatar.js": "./js/avatar.js?v=0f1a9914", "./js/body.js": "./js/body.js?v=0f1a9914", "./js/device.js": "./js/device.js?v=0f1a9914", "./js/easy.js": "./js/easy.js?v=0f1a9914", "./js/game.js": "./js/game.js?v=0f1a9914", "./js/judge.js": "./js/judge.js?v=0f1a9914", "./js/main.js": "./js/main.js?v=0f1a9914", "./js/net.js": "./js/net.js?v=0f1a9914", "./js/phone.js": "./js/phone.js?v=0f1a9914", "./js/physics.js": "./js/physics.js?v=0f1a9914", "./js/pose-worker.js": "./js/pose-worker.js?v=0f1a9914", "./js/pose.js": "./js/pose.js?v=0f1a9914", "./js/records.js": "./js/records.js?v=0f1a9914", "./js/rules.js": "./js/rules.js?v=0f1a9914", "./js/scene.js": "./js/scene.js?v=0f1a9914", "./js/sfx.js": "./js/sfx.js?v=0f1a9914", "./vendor/mediapipe/vision_bundle.js": "./vendor/mediapipe/vision_bundle.js?v=0f1a9914", "./vendor/qrcode.js": "./vendor/qrcode.js?v=0f1a9914", "./vendor/three.min.js": "./vendor/three.min.js?v=0f1a9914"}}</script>
+<script type="module" src="js/main.js?v=0f1a9914"></script>
 </head>
 <body>
 <canvas id="gl"></canvas>
@@ -23,7 +24,7 @@
   <!-- 메뉴 -->
   <section id="menu" class="screen">
     <div class="menu-wrap">
-      <h1 class="logo">FING<span>PONG</span></h1>
+      <h1 class="logo">FINGPONG</h1>
       <p class="tag">폰이 라켓, 카메라가 내 몸</p>
       <div class="mode-tabs"><button class="seg on" data-ab="0">일반 탁구</button><button class="seg" data-ab="1">능력 탁구</button></div>
       <p class="tag small" id="abNote" hidden>3점마다 더 많이 잃은 쪽이 능력 카드 3장 중 1장을 골라요. 능력은 폰에서 눌러 써요.</p>
@@ -39,14 +40,14 @@
 
   <!-- 온라인 로비 -->
   <section id="lobby" class="screen" hidden>
-    <button class="back" data-back>← 메뉴</button>
+    <button class="back" data-back>메뉴로</button>
     <div class="center-card">
       <h2>온라인 대전</h2>
       <div class="lobby-cols">
         <div class="lobby-col">
           <h3>방 만들기</h3>
           <p class="muted">이 코드를 상대에게 알려 주세요</p>
-          <div class="room-code" id="roomCode">·····</div>
+          <div class="room-code" id="roomCode">-----</div>
           <p class="muted" id="hostWait">상대를 기다리는 중…</p>
         </div>
         <div class="lobby-col">
@@ -63,7 +64,7 @@
   <!-- 연결 + 모션 확인 -->
   <section id="prep" class="screen" hidden>
     <div class="prep-top">
-      <button class="back" data-back>← 메뉴</button>
+      <button class="back" data-back>메뉴로</button>
       <div>
         <h2>준비</h2>
         <p class="muted" id="prepHint">폰으로 QR을 찍어 연결한 뒤, 카메라 앞에서 몸이 잘 따라 움직이는지 확인하세요</p>
@@ -89,11 +90,13 @@
     <div class="edge-warn" id="edge0" hidden><span></span></div>
     <div class="edge-warn" id="edge1" hidden><span></span></div>
     <div class="split-line" id="splitLine" hidden></div>
+    <div class="judge" id="judge0" hidden></div>
+    <div class="judge" id="judge1" hidden></div>
   </section>
 
   <!-- 기록 -->
   <section id="records" class="screen" hidden>
-    <button class="back" data-back>← 메뉴</button>
+    <button class="back" data-back>메뉴로</button>
     <div class="center-card">
       <h2>기록</h2>
       <p class="muted">이 기기에 저장된 기록이에요</p>

@@ -213,8 +213,8 @@ export class Scene3D {
     r.setScissorTest(true);
     this.renderer = r;
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x07080b);
-    scene.fog = new THREE.Fog(0x07080b, 9, 26);
+    scene.background = new THREE.Color(0x070c1c);
+    scene.fog = new THREE.Fog(0x070c1c, 9, 26);
     const pm = new THREE.PMREMGenerator(r);
     scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environmentIntensity = 0.32;

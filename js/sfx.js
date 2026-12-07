@@ -102,6 +102,17 @@ export class Sfx {
     }
   }
   game() { this._notes([587, 784, 988], 0.12, 0.22, 0.18); }
+  // 타이밍 판정: PERFECT 밝은 두 음이 올라감, GREAT 맑은 한 음, GOOD 짧고 작게, BAD 낮고 둔하게, MISS 바람 빠지는 소리. 콤보 10마다 짧은 팡파르
+  judge(grade, combo = 0) {
+    if (!this.ok) return;
+    const t = this.ctx.currentTime + 0.005;
+    if (grade === 'PERFECT') { this._tone(t, 1318.5, 0.12, 0.15, 'triangle'); this._tone(t + 0.06, 1975.5, 0.2, 0.13, 'triangle'); }
+    else if (grade === 'GREAT') this._tone(t, 1174.7, 0.15, 0.13, 'triangle');
+    else if (grade === 'GOOD') this._tone(t, 880, 0.07, 0.08, 'sine');
+    else if (grade === 'BAD') this._tone(t, 196, 0.14, 0.12, 'square', 0.8);
+    else this._noise(t, 700, 0.6, 0.25, 0.1);
+    if (combo >= 10 && combo % 10 === 0) this._notes([784, 988, 1319], 0.07, 0.16, 0.12);
+  }
   _notes(list, gap, len, peak) {
     if (!this.ok) return;
     const t0 = this.ctx.currentTime + 0.01;

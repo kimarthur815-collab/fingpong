@@ -164,12 +164,25 @@ $('go').onclick = async () => {
   }, 2500);
 };
 
+// 타이밍 판정마다 다른 진동: PERFECT 톡톡, GREAT 한 번 또렷, GOOD 짧게, BAD 길고 둔하게, MISS 약하게 떨림
+const JUDGE_BUZZ = { PERFECT: [18, 40, 30], GREAT: [28], GOOD: [12], BAD: [70], MISS: [6, 40, 6, 40, 6] };
+let lastJudgeAt = -1e9;
 function onMsg(d) {
   if (d.type === 'hit') {
-    // 손에 든 폰에서 타구음 + 친 세기에 따라 진동 길이 (아이폰 사파리는 진동 없음)
+    // 손에 든 폰에서 타구음 + 친 세기에 따라 진동 길이 (아이폰 사파리는 진동 없음). 판정 진동이 막 울렸으면 그걸 살림
     sfx.hit(d.power);
     const k = Math.min(1, Math.max(0, d.power / 15));
-    if (navigator.vibrate) navigator.vibrate(Math.round(14 + 70 * k));
+    if (navigator.vibrate && performance.now() - lastJudgeAt > 200) navigator.vibrate(Math.round(14 + 70 * k));
+    return;
+  }
+  if (d.type === 'judge') {
+    lastJudgeAt = performance.now();
+    if (navigator.vibrate) navigator.vibrate(JUDGE_BUZZ[d.grade] || 20);
+    const el = $('jd');
+    if (el) {
+      el.className = d.grade;
+      el.innerHTML = `<b>${d.grade}</b>${d.combo >= 2 ? `<span>${d.combo} 콤보</span>` : ''}`;
+    }
     return;
   }
   if (d.type === 'replay') { $('skip').hidden = !d.on; return; }

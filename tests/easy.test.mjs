@@ -39,8 +39,10 @@ h.updatePhone(0, link, net); h.calibrate({ q: q0 });
 const planner = (k, a) => Promise.resolve(k === 'serve' ? computeServe(a) : computeReturn(a));
 const g = new Game({ mode: 'cpu', humans: [h], planner, firstServer: 0, help: 'strong' });
 let hits = 0, serves = 0, won = 0, noSwingHit = 0;
-const pts = [];
-g.onEvent = (e) => { if (e.type === 'hit' && e.who === 0) hits++; if (e.type === 'point') { pts.push(e.res.reason); if (e.res.point === 0) won++; } };
+const pts = [], grades = {};
+g.onEvent = (e) => { if (e.type === 'hit' && e.who === 0) hits++; if (e.type === 'judge' && e.who === 0) grades[e.grade] = (grades[e.grade] || 0) + 1; if (e.type === 'point') { pts.push(e.res.reason); if (e.res.point === 0) won++; } };
+// 휘두르기: 0.16초 동안 빨라졌다 느려짐(가장 빠른 순간 = 시작 + 0.08초). 공이 라켓에 올 때 가장 빠르게
+const SW = 160, swingW = (t) => (t >= 0 && t <= SW ? 12 * Math.sin((Math.PI * t) / SW) : 0);
 let ms = 0, swingAt = -1e9, holdT = null;
 for (let k = 0; k < 60 * 60; k++) {
   ms += 16;
@@ -48,16 +50,18 @@ for (let k = 0; k < 60 * 60; k++) {
   if (m.phase === 'hold' && m.server === 0 && g.state === 'play') { holdT ??= ms + 800; if (ms > holdT && ms - swingAt > 1000) { swingAt = ms; serves++; } } else holdT = null;
   if (g.world.live && m.toHit === 0 && m.bounced && ms - swingAt > 600) {
     const dz = h.paddle.p[2] - b.p[2];
-    if (b.v[2] > 0 && dz > 0 && dz / b.v[2] < 0.3) swingAt = ms;
+    const tReal = (dz / b.v[2] / g.effSpeed) * 1000; // 라켓까지 남은 실제 시간(ms)
+    if (b.v[2] > 0 && dz > 0 && tReal < SW / 2 + 40) swingAt = ms + tReal - SW / 2;
   }
-  const sw = ms - swingAt < 150;
-  const smp = { t: ms, q: q0, w: sw ? [0, 0, 9] : [0, 0, 0], a: [0, 0, 0], recv: ms };
+  const smp = { t: ms, q: q0, w: [0, 0, swingW(ms - swingAt)], a: [0, 0, 0], recv: ms };
   link.sample = smp; link.queue.push(smp); h.updatePhone(ms, link, net);
   h.update(ms);
   g.update(ms, 0.016);
   await null;
 }
 check('휘두르기만으로 랠리', hits >= 15 && !pts.some((r) => /토스|서브/.test(r)), `내 타구 ${hits}번, 서브 ${serves}번, 득점 ${won} / ${pts.length}`);
+const good = (grades.PERFECT || 0) + (grades.GREAT || 0), all = Object.values(grades).reduce((a, x) => a + x, 0);
+check('공이 올 때 맞춰 휘두르면 대부분 PERFECT·GREAT', all > 0 && good / all >= 0.8, JSON.stringify(grades));
 
 // 3) 안 휘두르면 안 맞음 (라켓에 닿아도)
 const h2 = new HumanPlayer(0); h2.setNoCam(true); h2.setEasy(true);
