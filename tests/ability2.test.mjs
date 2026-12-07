@@ -137,5 +137,22 @@ check('능력 20개', Object.keys(ABIL).length === 20);
   for (let k = 0; k < 400 && g.state === 'play'; k++) { t += 16; g.update(t, 0.016); }
   check('되감기 뒤 또 놓치면 점수를 잃음', g.match.score[1] === 1, `점수 ${g.match.score}`);
 }
+// 연출: 분신 공은 컷인 동안 시간이 거의 멈췄다가 돌아옴, 온라인은 시간 그대로
+{
+  const g = setup(0); give(g, 0, 'clone');
+  const ev = [];
+  g.onEvent = (e) => ev.push(e);
+  let k = 0;
+  for (; k < 80 && !g.cine; k++) g.update(k * 16, 0.016);
+  const slow = g.cine && g.effSpeed < 0.2;
+  check('분신 공: 컷인 동안 시간이 거의 멈춤', slow && ev.some((e) => e.type === 'cine' && e.kind === 'clone'), g.cine ? `빠르기 ${g.effSpeed.toFixed(2)}` : '컷인 없음');
+  for (let n = 0; n < 60; n++, k++) g.update(k * 16, 0.016);
+  check('컷인이 끝나면 원래 빠르기', !g.cine && Math.abs(g.effSpeed - g.speed) < 1e-9);
+  const g2 = setup(0); g2.cine = { kind: 'clone', t: 0.3, dur: 0.8, scale: 0.12 };
+  Object.defineProperty(g2, 'online', { get: () => true });
+  check('온라인은 컷인 중에도 시간 그대로', g2.cineScale === 1);
+  const g3 = setup(0); g3.cine = { kind: 'fire', t: 0.1, dur: 0.7, scale: 0.15, stop: 0.2 };
+  check('불꽃 스매시: 처음 0.2초는 완전히 멈춤 (히트스톱)', g3.cineScale === 0);
+}
 console.log(fails ? `${fails}개 실패` : '모두 통과');
 process.exit(fails ? 1 : 0);

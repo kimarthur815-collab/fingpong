@@ -102,6 +102,24 @@ export class Sfx {
     }
   }
   game() { this._notes([587, 784, 988], 0.12, 0.22, 0.18); }
+  // 컷인: 바람 가르는 소리 (대역 잡음이 높아졌다 낮아짐)
+  whoosh() {
+    if (!this.ok) return;
+    const c = this.ctx, t = c.currentTime + 0.005, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = this.noise;
+    f.type = 'bandpass'; f.Q.value = 1.2;
+    f.frequency.setValueAtTime(500, t); f.frequency.exponentialRampToValueAtTime(2600, t + 0.18); f.frequency.exponentialRampToValueAtTime(700, t + 0.5);
+    this._env(g, t, 0.22, 0.5);
+    s.connect(f).connect(g).connect(this.out);
+    s.start(t, Math.random() * 0.2); s.stop(t + 0.55);
+  }
+  // 매치 포인트: 중계 화면 전환음처럼 짧게 두 번
+  sting() {
+    if (!this.ok) return;
+    const t = this.ctx.currentTime + 0.005;
+    this._tone(t, 523.3, 0.22, 0.14, 'triangle'); this._tone(t, 784, 0.22, 0.1, 'triangle');
+    this._tone(t + 0.16, 698.5, 0.5, 0.14, 'triangle'); this._tone(t + 0.16, 1046.5, 0.5, 0.1, 'triangle');
+  }
   // 능력 발동: 공격은 짧게 올라가는 음, 방어는 낮게 두 음, 방해는 흔들리는 음, 되감기는 내려가는 음, 충전은 높게 세 음
   abil(id) {
     if (!this.ok) return;

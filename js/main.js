@@ -3,14 +3,14 @@ import { Scene3D, PLAYER_COLORS } from './scene.js';
 import { PoseTracker, assign, drawPreview } from './pose.js';
 import { HumanPlayer, proceduralJoints, TUNE } from './body.js';
 import { DisplayNet } from './net.js';
-import { Game, REPLAY } from './game.js';
+import { Game, REPLAY, CINE } from './game.js';
 import { computeServe, computeReturn } from './ai.js';
 import { TABLE } from './physics.js';
 import qrcode from '../vendor/qrcode.js';
 import { PHONE_DISPLAY, autoFullscreen } from './device.js';
 import { Sfx } from './sfx.js';
 import { Records } from './records.js';
-import { ABIL, KIND_NAME } from './ability.js';
+import { ABIL, KIND_NAME, HITCH_HOLD } from './ability.js';
 import { icon } from './icons.js';
 
 const $ = (s) => document.querySelector(s);
@@ -418,6 +418,12 @@ function startGame(firstServer, bestOf) {
       if (e.type === 'hit' && !app.ability && app.local.includes(e.who) && app.game.kind[e.who] === 'human') Records.hit(e.speed, e.spin, app.mode); // 능력 탁구 타구는 기록 안 함
       if (e.type === 'fx' && e.p) { scene3d.impact(e.p, 16); if (e.id === 'wall' || e.id === 'body') sfx.hit(12); }
       if (e.type === 'fx') showAbilFx(e);
+      if (e.type === 'fx' && e.id === 'fire') { scene3d.burst(e.p, [0, 0, e.who === 0 ? -1 : 1]); fxFlash(0.7); }
+      if (e.type === 'fx' && e.id === 'clone') fxFlash(0.35);
+      if (e.type === 'fx' && e.id === 'meteorHit') { const r = 1 - e.who; if (app.local.includes(r)) scene3d.shakeAmt(r, 1); scene3d.impact(e.p, 18); }
+      if (e.type === 'fx' && e.id === 'charge') fxGlowPulse[e.who] = 1;
+      if (e.type === 'cine') startCine(e);
+      if (e.type === 'judge' && e.combo >= 10 && (e.grade === 'PERFECT' || e.grade === 'GREAT')) fxEdge();
       if (e.type === 'picked' || e.type === 'arm') sfx.point();
       if (e.type === 'judge' && app.local.includes(e.who)) showJudge(e);
       if (e.type === 'hit') {
@@ -449,6 +455,69 @@ function name(i) {
   if (app.game.kind[i] === 'cpu') return 'CPU';
   if (app.mode === 'online') return i === app.localIndex ? `나 (${i + 1}P)` : `상대 (${i + 1}P)`;
   return `${i + 1}P`;
+}
+// ---------- 연출 ----------
+const fxGlowPulse = [0, 0];
+function fxFlash(k) {
+  const el = $('#flash');
+  el.style.transition = 'none'; el.style.opacity = String(k);
+  void el.offsetWidth;
+  el.style.transition = 'opacity .28s ease-out'; el.style.opacity = '0';
+}
+function fxEdge() {
+  const el = $('#edgeGlow');
+  el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
+}
+let barsTimer = 0;
+function fxBars(sec) {
+  const L = $('#fxl');
+  L.classList.add('bars');
+  document.body.classList.add('cinema');
+  clearTimeout(barsTimer);
+  barsTimer = setTimeout(() => { L.classList.remove('bars'); document.body.classList.remove('cinema'); }, sec * 1000);
+}
+function startCine(e) {
+  if (e.bars) fxBars(e.dur);
+  if (e.kind === 'clone' || e.kind === 'fire') sfx.whoosh();
+  if (e.kind === 'rewind') {
+    const L = $('#fxl');
+    $('#vhs .vhs-label').innerHTML = `${icon('rewind')}<b>되감기</b>`;
+    L.classList.add('vhs');
+    $('#gl').style.filter = 'grayscale(1) contrast(1.15) brightness(0.92)';
+    setTimeout(() => { L.classList.remove('vhs'); $('#gl').style.filter = ''; }, e.dur * 1000);
+  }
+}
+// 컷인 진행: w = 공으로 다가간 정도(0~1), dolly = 머무는 동안 더 다가감
+function cineView(g) {
+  const c = g.cine;
+  if (!c || !c.cam || g.online) return null;
+  const tin = 0.15, tout = 0.16, hold = Math.max(0.01, c.dur - tin - tout);
+  const ease = (u) => u * u * (3 - 2 * u);
+  const w = c.t < tin ? ease(c.t / tin) : c.t > c.dur - tout ? ease(Math.max(0, (c.dur - c.t) / tout)) : 1;
+  return { w, dolly: Math.min(1, Math.max(0, (c.t - tin) / hold)), ball: g.world.ball.p.slice(), vel: g.world.ball.v.slice() };
+}
+// 매치 포인트: 다음 점수로 경기가 끝나는 사람이 있으면 서브 전에 한 번
+function matchPointOf(m) {
+  for (const i of [0, 1]) {
+    const need = Math.ceil(m.bestOf / 2);
+    if (m.games[i] === need - 1 && m.score[i] >= m.pointsToWin - 1 && m.score[i] - m.score[1 - i] >= 1) return i;
+  }
+  return -1;
+}
+function checkMatchPoint(g) {
+  const m = g.match;
+  if (g.state !== 'play' || m.phase !== 'hold') return;
+  const key = `${m.games}|${m.score}`;
+  if (app.mpKey === key) return;
+  app.mpKey = key;
+  const i = matchPointOf(m);
+  if (i < 0) return;
+  $('#mpBand span').textContent = name(i);
+  const L = $('#fxl');
+  L.classList.remove('mp'); void L.offsetWidth; L.classList.add('mp');
+  fxBars(2.1);
+  sfx.sting();
+  setTimeout(() => L.classList.remove('mp'), 2200);
 }
 // 능력이 발동하면 판정 도장 아래에 아이콘 + 이름 띠 (중계 화면의 자막처럼)
 const FX_NAME = { hitchStop: ['hitch', '멈칫!'], kickTurn: ['kick', '꺾였다!'], charge: ['banzai', '충전 완료'], slow: ['slow'], rewind: ['rewind', '되감기!'] };
@@ -617,6 +686,8 @@ function frame(now) {
   const views = [];
   if (!((app.screen === 'hud' || app.screen === 'over') && app.game)) {
     scene3d.setBallFx(null);
+    scene3d.setClock(null);
+    for (const i of [0, 1]) scene3d.avatars[i].setGlow(0);
     for (const i of [0, 1]) { scene3d.setPaddleScale(i, 1); scene3d.setWall(i, false); scene3d.setTwins(i, false); }
     $('#hud').classList.remove('slowmo');
   }
@@ -650,26 +721,62 @@ function frame(now) {
     }
     // 능력 효과 (리플레이에선 안 보임)
     const fx = !rf && g.fx;
+    const cv = !rf && cineView(g);
+    const bp = g.world.ball.p;
     scene3d.setBallFx(fx ? {
       opacity: fx.ghost ? 0.06 : 1, fire: fx.kind === 'fire',
-      decoys: fx.decoys && fx.decoys.map((smp) => { const k = Math.round((g.world.t - fx.t0) / 0.01); return k < smp.length ? smp[k].p : null; }),
+      decoys: fx.decoys && fx.decoys.map((smp) => {
+        const k = Math.round((g.world.t - fx.t0) / 0.01);
+        if (k >= smp.length) return null;
+        const p = smp[k].p, s = cv && g.cine.kind === 'clone' ? 1 + 2.2 * cv.w : 1; // 컷인 동안 쪼개짐을 크게 보여 줌
+        return [bp[0] + (p[0] - bp[0]) * s, bp[1] + (p[1] - bp[1]) * s, bp[2] + (p[2] - bp[2]) * s];
+      }),
     } : null);
+    // 멈칫 공: 멈춘 동안 시계 바늘이 한 바퀴
+    scene3d.setClock(!rf && fx && fx.kind === 'hitch' && fx.hold > 0 ? bp : null, fx && fx.hold > 0 ? 1 - fx.hold / HITCH_HOLD : 0);
+    // 만세 필살기: 두 팔을 드는 동안 몸에 빛이 차오르고, 충전되면 번쩍
+    for (const i of [0, 1]) {
+      fxGlowPulse[i] = Math.max(0, fxGlowPulse[i] - dt * 2.5);
+      const ab = g.ab, on = !rf && ab && ab.armed[i] === 'banzai';
+      const lv = on ? (ab.charged[i] ? 0.55 + 0.12 * Math.sin(now / 160) : Math.min(1, ab.chargeT[i] / 0.25) * 0.8) : 0;
+      scene3d.avatars[i].setGlow(lv + fxGlowPulse[i] * 1.6);
+    }
     for (const i of [0, 1]) {
       scene3d.setPaddleScale(i, rf ? 1 : g.padScale(i));
       scene3d.setWall(i, !rf && !!(g.ab && g.ab.wall[i]));
       scene3d.setTwins(i, !rf && !!(g.ab && g.ab.twins[i]), (humans[i] && humans[i].right) || [1, 0, 0]);
     }
     $('#hud').classList.toggle('slowmo', !rf && g.timeScale < 1);
+    const rw = !rf && g.cine && g.cine.kind === 'rewind' && g.cine.path && g.cine.path.length > 1 ? g.cine : null;
     if (rf) scene3d.setBall(rf.ball, rf.w, dt * (g.replay.t < g.replay.slowFrom ? REPLAY.fast : REPLAY.slow), true);
-    else scene3d.setBall(g.world.ball.p, g.world.ball.w, dt * g.speed, true);
-    const viewOf = (i, rect) => (humans[i].view === 'fp'
-      ? { player: i, rect, fp: true, eye: humans[i].eye(), fog: !!(g.ab && g.ab.fog[1 - i]) }
-      : { player: i, rect, rootX: g.rootX(i), fog: !!(g.ab && g.ab.fog[1 - i]) });
+    else if (rw) {
+      // 흑백 되감기: 지나온 길을 거꾸로
+      const P = rw.path, u = Math.min(1, rw.t / (rw.dur * 0.9)), f = (1 - u) * (P.length - 1), k = Math.floor(f), a = P[k], b = P[Math.min(P.length - 1, k + 1)];
+      scene3d.setBall(a.map((x, j) => x + (b[j] - x) * (f - k)), g.world.ball.w, -dt * 3, true);
+    } else scene3d.setBall(g.world.ball.p, g.world.ball.w, dt * g.effSpeed, true);
+    // 메테오: 공이 높이 뜨면 살짝 올려다봄 (부드럽게)
+    const lookT = fx && fx.kind === 'meteor' && !fx.done ? Math.min(1, Math.max(0, (bp[1] - 1.25) / 0.8)) : 0;
+    app.lookUp = (app.lookUp || 0) + (lookT - (app.lookUp || 0)) * Math.min(1, dt * 6);
+    const viewOf = (i, rect) => ({
+      ...(humans[i].view === 'fp' ? { player: i, rect, fp: true, eye: humans[i].eye() } : { player: i, rect, rootX: g.rootX(i) }),
+      fog: !!(g.ab && g.ab.fog[1 - i]), lookUp: i !== (fx && fx.by) ? app.lookUp : 0,
+    });
     if (rf) views.push({ replay: true, ball: rf.ball, rect: [0, 0, 1, 1] }); // 리플레이는 옆에서 보는 중계 시점
-    else if (app.mode === 'local') views.push(viewOf(0, [0, 0, 0.5, 1]), viewOf(1, [0.5, 0, 0.5, 1]));
+    else if (g.state === 'over' && g.match.winner >= 0) {
+      // 경기 끝: 이긴 사람 주위를 천천히 돎
+      const wi = g.match.winner, J = scene3d.avatars[wi].parts.torso.position, side = wi === 0 ? 1 : -1;
+      app.heroT = (app.heroT || 0) + dt;
+      views.push({ hero: { center: [J.x, J.y + 0.35, J.z], angle: (side > 0 ? Math.PI : 0) + 0.6 * Math.sin(0.4 + app.heroT * 0.35) }, rect: [0, 0, 1, 1] }); // 앞쪽에서 좌우로 천천히
+    } else if (cv) {
+      // 컷인: 화면 하나로 (내 시점에서 공으로 다가갔다 돌아옴)
+      const vi = app.local.includes(g.cine.who) ? g.cine.who : app.local[0];
+      views.push({ ...viewOf(vi, [0, 0, 1, 1]), cine: cv });
+    } else if (app.mode === 'local') views.push(viewOf(0, [0, 0, 0.5, 1]), viewOf(1, [0.5, 0, 0.5, 1]));
     else views.push(viewOf(app.mode === 'online' ? app.localIndex : 0, [0, 0, 1, 1]));
+    if (g.state !== 'over') app.heroT = 0;
+    checkMatchPoint(g);
     if (app.screen === 'hud') updateHud();
-    $('#splitLine').hidden = app.mode !== 'local' || !!rf;
+    $('#splitLine').hidden = app.mode !== 'local' || !!rf || !!cv || g.state === 'over';
   } else {
     const t = now / 1000;
     idleView(t);

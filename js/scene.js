@@ -285,6 +285,8 @@ export class Scene3D {
     this.fpState = [null, null];
     this.mirrorCam = new THREE.PerspectiveCamera(36, 1, 0.05, 50);
     this.orbitCam = new THREE.PerspectiveCamera(40, 1, 0.05, 80);
+    this.cineCam = new THREE.PerspectiveCamera(42, 1, 0.03, 80); // 컷인: 공으로 다가가는 카메라
+    this.heroCam = new THREE.PerspectiveCamera(38, 1, 0.05, 80); // 경기 끝: 이긴 사람 주위를 도는 카메라
     this.ballQ = new THREE.Quaternion();
     // 타격 이펙트: 맞은 자리에서 퍼지는 빛 (재사용 6개)
     const tex = canvasTex(128, 128, (x, w, h) => {
@@ -307,6 +309,55 @@ export class Scene3D {
       this.flashes.push({ sp, age: 1, life: 0.25, size: 0.2 });
     }
     this.shakes = [0, 0];
+    // 불꽃 퍼짐: 맞은 자리에서 사방으로 튀는 불티 (재사용 18개)
+    this.sparks = [];
+    for (let k = 0; k < 18; k++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: 0xff8a3d, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      sp.visible = false;
+      sp.renderOrder = 11;
+      this.scene.add(sp);
+      this.sparks.push({ sp, v: new THREE.Vector3(), age: 1, life: 0.45 });
+    }
+    // 멈칫 공: 공 주위 시계 링 + 바늘 (카메라를 봄)
+    const clock = new THREE.Group();
+    const cmat = new THREE.MeshBasicMaterial({ color: 0xfff2c4, transparent: true, opacity: 0.9, depthTest: false, side: THREE.DoubleSide });
+    clock.add(new THREE.Mesh(new THREE.RingGeometry(0.105, 0.118, 56), cmat));
+    for (let k = 0; k < 12; k++) {
+      const t = new THREE.Mesh(new THREE.PlaneGeometry(0.007, k % 3 ? 0.014 : 0.026), cmat);
+      const a = (k / 12) * Math.PI * 2;
+      t.position.set(Math.sin(a) * 0.135, Math.cos(a) * 0.135, 0);
+      t.rotation.z = -a;
+      clock.add(t);
+    }
+    this.clockHand = new THREE.Mesh(new THREE.PlaneGeometry(0.009, 0.095), new THREE.MeshBasicMaterial({ color: 0xffcf33, depthTest: false, side: THREE.DoubleSide }));
+    this.clockHand.geometry.translate(0, 0.0475, 0);
+    clock.add(this.clockHand);
+    clock.renderOrder = 12;
+    clock.traverse((m) => { m.renderOrder = 12; });
+    clock.visible = false;
+    this.scene.add(clock);
+    this.clock = clock;
+  }
+  // 불꽃 스매시: 맞은 자리에서 불티가 사방으로
+  burst(p, dir = [0, 0, -1]) {
+    if (!p) return;
+    for (const s of this.sparks) {
+      const a = Math.random() * Math.PI * 2, e = (Math.random() - 0.3) * 1.2;
+      s.v.set(Math.cos(a) * Math.cos(e), Math.sin(e) + 0.3, Math.sin(a) * Math.cos(e)).multiplyScalar(1.4 + Math.random() * 2.2);
+      s.v.x += dir[0] * 1.5; s.v.z += dir[2] * 1.5;
+      s.sp.position.set(p[0], p[1], p[2]);
+      s.age = 0; s.life = 0.35 + Math.random() * 0.3;
+      s.sp.visible = true;
+    }
+  }
+  // 멈칫 공 시계: u = 0~1 (바늘이 한 바퀴), p = null 이면 숨김
+  setClock(p, u = 0) {
+    this.clock.visible = !!p;
+    if (!p) return;
+    this.clock.position.set(p[0], p[1], p[2]);
+    this.clockHand.rotation.z = -u * Math.PI * 2;
+    const k = 1 + 0.15 * Math.sin(u * Math.PI);
+    this.clock.scale.setScalar(k);
   }
   impact(p, power) {
     if (!p) return;
@@ -329,7 +380,20 @@ export class Scene3D {
       f.sp.material.opacity = (1 - u) * (0.55 + 0.45 * f.k);
     }
     this.shakes = this.shakes.map((a) => Math.max(0, a - dt * 4.5));
+    for (const s of this.sparks) {
+      if (!s.sp.visible) continue;
+      s.age += dt;
+      const u = s.age / s.life;
+      if (u >= 1) { s.sp.visible = false; continue; }
+      s.v.y -= 3 * dt;
+      s.sp.position.addScaledVector(s.v, dt);
+      const sc = 0.05 * (1 - u * 0.6);
+      s.sp.scale.set(sc, sc, 1);
+      s.sp.material.opacity = 1 - u;
+    }
   }
+  // 흔들기 (power 0~1 그대로)
+  shakeAmt(i, a) { this.shakes[i] = Math.max(this.shakes[i], Math.min(1, a)); }
   _applyShake(i, cam) {
     const a = this.shakes[i];
     if (a <= 0) return;
@@ -477,6 +541,13 @@ export class Scene3D {
         s.z += (v.ball[2] * 0.6 - s.z) * Math.min(1, dt * 2);
         cam.position.set(3.6, 1.7, s.z);
         cam.lookAt(0, 0.9, s.z * 0.9);
+      } else if (v.hero) {
+        // 경기 끝: 이긴 사람 마네킹 주위를 천천히 돎
+        cam = this.heroCam;
+        const c = v.hero.center, a = v.hero.angle;
+        // 점수판이 화면 아래를 덮으니, 사람이 화면 위쪽에 오게 조금 아래를 봄
+        cam.position.set(c[0] + Math.sin(a) * 4.2, c[1] + 0.1, c[2] + Math.cos(a) * 4.2);
+        cam.lookAt(c[0], c[1] - 0.62, c[2]);
       } else if (v.fp) {
         cam = this.cams[v.player];
         this._fpCam(v.player, v.eye, dt, w / h);
@@ -487,8 +558,31 @@ export class Scene3D {
         this._followCam(v.player, v.rootX || 0, dt);
         this._applyShake(v.player, cam);
       }
+      // 메테오: 높이 뜬 공을 살짝 올려다봄
+      if (v.lookUp && cam === this.cams[v.player]) cam.rotateX(v.lookUp * 0.17);
+      // 컷인: 이 선수 시점에서 공 옆으로 다가갔다가 돌아옴 (w = 0~1)
+      if (v.cine && v.cine.w > 0) {
+        const base = cam, cc = this.cineCam, k = v.cine;
+        const B = new THREE.Vector3(...k.ball);
+        const d = new THREE.Vector3(k.vel[0], 0, k.vel[2]);
+        if (d.lengthSq() < 1e-4) d.set(0, 0, -1); else d.normalize();
+        const side = new THREE.Vector3(d.z, 0, -d.x);
+        if (side.dot(new THREE.Vector3().subVectors(base.position, B)) < 0) side.negate();
+        const dist = 1.0 - 0.28 * k.dolly;
+        const P = B.clone().addScaledVector(side, dist * 0.85).addScaledVector(d, -dist * 0.5).add(new THREE.Vector3(0, 0.2, 0));
+        cc.position.copy(P);
+        cc.lookAt(B);
+        const q = cc.quaternion.clone();
+        cc.position.lerpVectors(base.position, P, k.w);
+        cc.quaternion.slerpQuaternions(base.quaternion, q, k.w);
+        cc.fov = (v.fp ? fpFov(w / h) : w / h < 0.8 ? 76 : w / h < 1.2 ? 58 : 48) * (1 - k.w) + 40 * k.w;
+        cam = cc;
+        if (v.fp && k.w > 0.3) this.avatars[v.player].parts.head.visible = true;
+      }
+      if (this.clock.visible) this.clock.quaternion.copy(cam.quaternion);
       cam.aspect = w / h;
-      if (v.fp) cam.fov = fpFov(w / h);
+      if (v.cine && v.cine.w > 0) { /* fov는 위에서 */ } else if (v.hero) cam.fov = w / h < 0.8 ? 60 : 38;
+      else if (v.fp) cam.fov = fpFov(w / h);
       else if (v.replay) cam.fov = w / h < 0.8 ? 80 : 50;
       else if (cam === this.mirrorCam) cam.fov = w / h < 0.9 ? 34 / Math.max(0.45, w / h) * 0.9 : 34; // 좁은 칸이면 팔 벌려도 다 보이게
       else cam.fov = cam === this.orbitCam ? 40 : (w / h < 0.8 ? 76 : w / h < 1.2 ? 58 : 48);

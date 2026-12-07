@@ -68,6 +68,15 @@ export class Mannequin {
       this.joints[k] = mk(new THREE.SphereGeometry(r, 20, 14), joint);
     }
   }
+  // 만세 필살기: 몸에 노란 빛 (0 = 없음, 1 = 가득, 1보다 크면 번쩍)
+  setGlow(k) {
+    if (this._glow === k) return;
+    this._glow = k;
+    for (const m of [this.mat, this.jointMat]) {
+      m.emissive.setHex(0xffcf33);
+      m.emissiveIntensity = Math.max(0, k) * 0.55;
+    }
+  }
   // 관절 사이에 부위 배치 (부위 길이는 고정, 방향만)
   _seg(mesh, A, B) {
     _a.set(A[0], A[1], A[2]);

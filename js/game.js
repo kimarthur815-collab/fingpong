@@ -27,6 +27,13 @@ export const HELP = {
 const POINT_PAUSE = 1.8;
 // 공 쪽 라켓 보정 최대 거리(m), 카메라를 쓸 때: 기본 + 휘두르는 중이면 더 (임시값)
 // 리플레이: 득점 2초 전부터 0.35초 뒤까지. 앞은 0.8배, 마지막 0.8초는 0.4배 슬로 → 약 3.9초 (예전 3.25초 전부 0.4배 → 약 8초)
+// 연출: dur 실제 초, scale 그동안 게임 시간 배율, stop 처음 이만큼은 완전히 멈춤, cam 카메라가 공으로, bars 레터박스
+export const CINE = {
+  clone: { dur: 0.8, scale: 0.12, cam: true, bars: true },
+  fire: { dur: 0.7, scale: 0.15, stop: 0.2, cam: true, bars: true },
+  combo: { dur: 0.1, scale: 0, cam: false, bars: false },
+  rewind: { dur: 0.95, scale: 0, cam: false, bars: true },
+};
 export const REPLAY = { before: 2.0, after: 0.35, slowLast: 0.8, fast: 0.8, slow: 0.4 };
 export const REACH = { cam: 0.1, camSwing: 0.2 };
 
@@ -67,6 +74,7 @@ export class Game {
     this.fx = null; // 공격 능력 그리기용 {kind, by, t0, decoys, ghost}
     this.lastGrade = [null, null]; // 마지막 타구 판정 (만세 필살기)
     this.snaps = []; // 되감기용: 이번 랠리의 공·규칙 상태 기록
+    this.cine = null; // 연출(컷인) { kind, who, t, dur, scale, stop, cam, bars, p, path }
     // 능력 탁구 상태
     this.ab = ability ? {
       owned: [[], []], armed: [null, null],
@@ -75,7 +83,17 @@ export class Game {
       slowOn: false, slowBy: -1, last3: [], pick: null, remotePick: null, ver: 0,
     } : null;
   }
-  get effSpeed() { return this.speed * this.timeScale; }
+  // 게임 속 시간 빠르기: 도움 설정 × 시간 느리게(능력) × 연출(컷인 동안 거의 멈춤)
+  get effSpeed() { return this.speed * this.timeScale * this.cineScale; }
+  // 연출을 뺀 빠르기: 앞으로 올 시각을 실제 시각으로 바꿀 때 (컷인은 곧 끝나니)
+  get flowSpeed() { return this.speed * this.timeScale; }
+  get cineScale() {
+    const c = this.cine;
+    if (!c || this.online) return 1; // 온라인은 두 화면이 어긋나지 않게 시간은 그대로
+    if (c.t < (c.stop || 0)) return 0;
+    const end = c.dur - c.t;
+    return end < 0.12 ? c.scale + (1 - c.scale) * (1 - end / 0.12) : c.scale;
+  }
   get online() { return this.mode === 'online'; }
   get localIndex() { return this.local[0]; }
   sharedNow(now) { return this.online && this.net.remote && this.net.remote.guest ? now + this.net.remote.clock.offset : now; }
@@ -127,6 +145,7 @@ export class Game {
   update(now, dtReal) {
     const W = this.world;
     this.now = now;
+    if (this.cine) { this.cine.t += dtReal; if (this.cine.t >= this.cine.dur) this.cine = null; }
     this._pendingJudges(now); // 늦게 정해지는 판정은 득점 뒤에도 마저 보여 줌
     const dt = dtReal * this.effSpeed; // 게임 속 시간
     if (this.ab) this._padSizes();
@@ -327,7 +346,7 @@ export class Game {
     const h = this.humans[who];
     if (!h || !h.swingT) return null;
     // 맞은 순간을 실제 시각으로 (게임 속 시간은 도움 설정으로 느릴 수 있음) + 화면에 보이기까지의 지연
-    const tHit = (now + ((e.t - W.t) * 1000) / this.effSpeed) / 1000 + (h.lead || 0);
+    const tHit = (now + ((e.t - W.t) * 1000) / this.flowSpeed) / 1000 + (h.lead || 0);
     const jk = this._judgeScale(who);
     const j = h.swingT.judge(tHit, jk);
     if (!j.final) {
@@ -372,7 +391,7 @@ export class Game {
       const h = this.humans[pj.who];
       const j = h.swingT.judge(pj.tHit, pj.k || 1);
       if (!j.final && now / 1000 < pj.tEnd) return true;
-      this._noteJudge(pj.who, j);
+      this._noteJudge(pj.who, j, false);
       if (!j.noSwing && this.state === 'play' && W.live && this.rallyHits === pj.hits && m.lastHitter === pj.who && !m.bounced) { // 안 휘두른 공(막기)은 이미 약하니 그대로
         const s = this._shapeBall(pj.who, j.grade, pj.isServe, W.ball.p, W.ball.v, W.ball.w);
         W.setBall(W.ball.p, s.v, s.w);
@@ -388,10 +407,11 @@ export class Game {
     if (!ab) return 1;
     return (ab.armed[who] === 'focus' ? 2 : 1) * (ab.armed[1 - who] === 'squeeze' ? 15 / 35 : 1);
   }
-  _noteJudge(who, j) {
+  _noteJudge(who, j, atHit = true) {
     this.lastGrade[who] = j.grade;
     this.combo ||= [0, 0];
     this.combo[who] = comboOk(j.grade) ? this.combo[who] + 1 : 0;
+    if (atHit && this.combo[who] >= 10 && !this.cine) this._cine('combo', who); // 콤보 10부터: 맞는 순간 0.1초 멈춤
     this.onEvent({ type: 'judge', who, grade: j.grade, dt: j.dt, noSwing: j.noSwing, combo: this.combo[who] });
   }
   _countHit(speed) {
@@ -473,7 +493,7 @@ export class Game {
     if (send && this.online) this.net.remote.send('toss', { T: this.sharedNow(this.now), p, v });
   }
   _sendHit(e, now, W) {
-    const tLocal = now + ((e.t - W.t) * 1000) / this.effSpeed;
+    const tLocal = now + ((e.t - W.t) * 1000) / this.flowSpeed;
     this.net.remote.send('hit', { T: this.sharedNow(tLocal), by: e.id === 'p0' ? 0 : 1, p: e.p, v: e.vout, w: e.wout, vin: e.vin, win: e.win, fx: e.fx || null });
   }
 
@@ -497,6 +517,7 @@ export class Game {
       // 상대(판정하는 쪽)가 되감기를 함
       if (this.state !== 'play' || !this.ab) return;
       this._applyRewind(d.sn);
+      this._cine('rewind', d.who, { path: [] });
       if (this.ab.armed[d.who] === 'rewind') this._consume(d.who);
       this.onEvent({ type: 'fx', id: 'rewind', who: d.who });
       this._say('되감기! 1.5초 전으로', 1.2);
@@ -539,7 +560,7 @@ export class Game {
   }
   // 상대가 보낸 공 상태(T 시각)에서 지금까지 계산
   _catchUp(T, p, v, w, now) {
-    const age = Math.max(0, Math.min(0.5, (now - this.sharedToLocal(T)) / 1000)) * this.effSpeed;
+    const age = Math.max(0, Math.min(0.5, (now - this.sharedToLocal(T)) / 1000)) * this.flowSpeed;
     const W = this.world;
     W.live = true;
     if (age < 0.002) { W.setBall(p, v, w); return []; }
@@ -651,7 +672,7 @@ export class Game {
     // 타이밍 판정: 공이 라켓에 가장 가까워지는 때 vs 휘두르는 가장 빠른 순간
     const rel = v3.sub(b.p, pad), sp2 = v3.dot(b.v, b.v);
     const tCpa = sp2 > 0.01 ? Math.max(0, Math.min(0.3, -v3.dot(rel, b.v) / sp2)) : 0;
-    const tHit = (this.now + (tCpa * 1000) / this.effSpeed) / 1000 + (h.lead || 0);
+    const tHit = (this.now + (tCpa * 1000) / this.flowSpeed) / 1000 + (h.lead || 0);
     const jk = this._judgeScale(i);
     let j = h.swingT ? h.swingT.judge(tHit, jk) : { grade: 'GREAT', dt: 0, final: true };
     if (!j.final) { (this.pendJ ||= []).push({ who: i, tHit, k: jk, hits: this.rallyHits + 1, isServe: false, tEnd: tHit + JUDGE.lateWait + 0.12 }); this.lastGrade[i] = 'pending'; j = { grade: 'GREAT' }; } else this._noteJudge(i, j);
@@ -827,6 +848,14 @@ export class Game {
       this.fx = { kind: fx, by: who, t0: W.t, decoys: fx === 'clone' ? decoys(b) : null, ghost: fx === 'ghost', kick: e.p[0] >= 0 ? 1 : -1 };
     }
     if (fx) this.onEvent({ type: 'fx', id: fx, who, p: e.p });
+    if (fx === 'clone' || fx === 'fire') this._cine(fx, who, { p: e.p.slice() });
+  }
+  // 연출 시작: 컷인(clone·fire) = 레터박스 + 시간 거의 멈춤 + 카메라가 공으로, combo = 0.1초 히트스톱, rewind = 흑백 되감기
+  _cine(kind, who, extra = {}) {
+    const C = CINE[kind];
+    if (!C || this.state !== 'play') return;
+    this.cine = { kind, who, t: 0, ...C, ...extra };
+    this.onEvent({ type: 'cine', kind, who, dur: C.dur, bars: C.bars, online: this.online });
   }
   // 방어벽: 내가 놓친 공(내 코트에 바운드 후)이 내 쪽 끝 30cm 뒤를 지나면 대신 넘김
   _wall(dt) {
@@ -921,6 +950,7 @@ export class Game {
       W.ball.v = [hs * Math.sin(ang), v[1], hs * Math.cos(ang)];
       this.onEvent({ type: 'fx', id: 'kickTurn', who: fx.by, p: W.ball.p.slice() });
     }
+    if (fx.kind === 'meteor') this.onEvent({ type: 'fx', id: 'meteorHit', who: fx.by, p: W.ball.p.slice() });
     this._afterHit(fx.by);
   }
   // 되감기용 기록 (이번 랠리, 2.5초)
@@ -943,7 +973,11 @@ export class Game {
     const tWant = this.now - REWIND_SEC * 1000;
     let sn = this.snaps[0];
     for (const x of this.snaps) if (x.now <= tWant) sn = x;
+    const path = this.snaps.filter((x) => x.now >= sn.now).map((x) => x.ball.p); // 흑백 되감기 연출: 이 길을 거꾸로 보여 줌
+    path.push(this.world.ball.p.slice());
     this._applyRewind(sn);
+    this.state = 'play';
+    this._cine('rewind', loser, { path });
     this._consume(loser);
     this.onEvent({ type: 'fx', id: 'rewind', who: loser });
     this._say('되감기! 1.5초 전으로', 1.2);

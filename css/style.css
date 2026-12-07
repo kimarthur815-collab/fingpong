@@ -179,6 +179,47 @@ h3 { margin: 0 0 4px; font-size: 18px; font-weight: 800; }
 @keyframes punch { from { transform: scale(1.18); } to { transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) { .judge.go .jw, .judge.go .jw::before { animation: none; } .judge.out { transition: none; } }
 
+/* ---------- 연출 층 ---------- */
+#fxl { position: fixed; inset: 0; pointer-events: none; z-index: 20; overflow: hidden; }
+#fxl .lb { position: absolute; left: 0; right: 0; height: 11vh; background: #000; transform: scaleY(0); transition: transform 0.16s ease-out; }
+#fxl .lb.top { top: 0; transform-origin: top; }
+#fxl .lb.bot { bottom: 0; transform-origin: bottom; }
+#fxl.bars .lb { transform: scaleY(1); }
+/* 레터박스 동안: 점수 표·띠·능력 목록은 잠깐 숨기고, 판정·능력 띠는 레터박스 아래로 */
+#hud .score, #hud .msg, #hud .ab-hud, #hud .back { transition: opacity 0.15s; }
+body.cinema #hud .score, body.cinema #hud .msg, body.cinema #hud .ab-hud, body.cinema #hud .back { opacity: 0; }
+body.cinema .judge { top: calc(11vh + 10px); }
+body.cinema .abfx { top: calc(11vh + 10px + clamp(70px, 10vw, 130px)); }
+#flash { position: absolute; inset: 0; background: #fff; opacity: 0; }
+#edgeGlow { position: absolute; inset: 0; opacity: 0; box-shadow: inset 0 0 0 5px var(--sig), inset 0 0 110px rgba(255, 207, 51, 0.55); }
+#edgeGlow.on { animation: edgeGlow 0.55s ease-out both; }
+@keyframes edgeGlow { from { opacity: 1; } to { opacity: 0; } }
+#vhs { position: absolute; inset: 0; opacity: 0; background: repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.07) 0 2px, transparent 2px 4px); }
+#fxl.vhs #vhs { opacity: 1; }
+#vhs::after { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 14vh; background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.18), transparent); animation: vhsTrack 0.45s linear infinite; }
+@keyframes vhsTrack { from { transform: translateY(-20vh); } to { transform: translateY(110vh); } }
+.vhs-label { position: absolute; left: 4vw; top: calc(11vh + 18px); display: flex; gap: 12px; align-items: center; font: 800 clamp(22px, 3vw, 40px)/1 var(--font); color: #fff;
+  text-shadow: 2px 0 rgba(255, 40, 40, 0.65), -2px 0 rgba(0, 200, 255, 0.65); }
+.vhs-label svg { width: 1.1em; height: 1.1em; }
+#mpBand { position: absolute; left: 0; right: 0; top: 40%; display: none; }
+#fxl.mp #mpBand { display: block; }
+.mp-in { display: flex; align-items: baseline; justify-content: center; gap: 22px; padding: 14px 20px 10px; background: rgba(18, 35, 74, 0.96);
+  border-top: 4px solid var(--sig); border-bottom: 1px solid var(--line); animation: mpWipe 2.1s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.mp-in b { font: 900 clamp(40px, 6.5vw, 92px)/1 var(--num); color: var(--sig); letter-spacing: -0.01em; }
+.mp-in span { font-size: clamp(18px, 2.2vw, 30px); font-weight: 800; }
+@keyframes mpWipe { 0% { clip-path: inset(0 100% 0 0); } 16% { clip-path: inset(0 0 0 0); } 84% { clip-path: inset(0 0 0 0); } 100% { clip-path: inset(0 0 0 100%); } }
+/* 경기 끝: 점수판이 아래에서 올라옴 (카메라가 이긴 사람 주위를 먼저 돌고) */
+#over .center-card { top: auto; bottom: 7vh; transform: translate(-50%, 0); animation: riseUp 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) 0.7s both; }
+@keyframes riseUp { from { transform: translate(-50%, 48px); opacity: 0; } to { transform: translate(-50%, 0); opacity: 1; } }
+/* 능력 카드: 한 장씩 뒤집히며 나타남 */
+.draft .cards button { animation: cardFlip 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.draft .cards button:nth-child(2) { animation-delay: 0.09s; }
+.draft .cards button:nth-child(3) { animation-delay: 0.18s; }
+@keyframes cardFlip { from { transform: perspective(800px) rotateY(85deg); opacity: 0; } to { transform: perspective(800px) rotateY(0); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  #fxl .lb { transition: none; } #edgeGlow.on, #vhs::after, .mp-in, #over .center-card, .draft .cards button { animation: none; }
+}
+
 /* ---------- 능력 탁구 ---------- */
 .ab-hud { position: absolute; top: 112px; left: 22px; display: flex; flex-direction: column; gap: 4px; pointer-events: none; }
 .ab-hud.right { left: auto; right: 16px; align-items: flex-end; }
