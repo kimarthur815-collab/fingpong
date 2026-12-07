@@ -23,6 +23,8 @@ export const HELP = {
   off: { speed: 1.0, margin: HIT_ASSIST, magnet: 0 },
 };
 const POINT_PAUSE = 1.8;
+// 공 쪽 라켓 보정 최대 거리(m), 카메라를 쓸 때: 기본 + 휘두르는 중이면 더 (임시값)
+export const REACH = { cam: 0.1, camSwing: 0.2 };
 
 export class Game {
   constructor({ mode, humans, net, localIndex = 0, planner, firstServer = 0, onEvent, bestOf = 1, level = 'normal', help = 'strong', ability = false }) {
@@ -473,13 +475,13 @@ export class Game {
   }
 
   // 공 쪽으로 라켓 보정: 내게 오는 공(바운드 뒤)이나 내가 토스한 공이 라켓 옆을 지나갈 것 같으면 라켓을 그쪽으로 옮김
-  // 카메라 없으면 최대 35cm, 있으면 10cm (임시값)
+  // 카메라 없으면 최대 35cm, 있으면 10cm + 휘두르는 중이면 20cm 더 (공 쪽으로 휘두른다고 보고) (임시값)
   _reach(dt) {
     const W = this.world, m = this.match, b = W.ball;
     for (const i of [0, 1]) {
       const h = this.humans[i];
       if (this.kind[i] !== 'human' || !h) continue;
-      const R = h.easy ? 0.6 : h.noCam ? 0.35 : 0.1;
+      const R = h.easy ? 0.6 : h.noCam ? 0.35 : REACH.cam + REACH.camSwing * (h.swingK || 0);
       let tgt = [0, 0, 0];
       const mine = W.live && (((m.phase === 'rally' || m.phase === 'serve') && m.toHit === i && m.bounced) || (m.phase === 'toss' && m.server === i && b.v[1] < 0.5));
       if (mine) {

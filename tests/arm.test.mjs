@@ -71,7 +71,7 @@ function audit(h) {
 {
   const { h, step, q0 } = player();
   const W0 = h.joints.rWr.slice();
-  const up0 = quat.rotate(h.qNow, [0, 1, 0]);
+  const qr0 = h.qNow.slice(); // 영점(준비 자세) 라켓
   for (const [name, g] of [['왼쪽', -1], ['오른쪽', 1]]) {
     let worst = 0, tilt = 0;
     for (let a = 0; a <= 60; a += 5) {
@@ -79,7 +79,7 @@ function audit(h) {
       worst = Math.max(worst, v3.len(v3.sub(h.joints.rWr, W0)));
       const a1 = audit(h);
       if (!(a1.wrist && a1.pron)) worst = 9;
-      tilt = Math.acos(Math.min(1, v3.dot(quat.rotate(h.qNow, [0, 1, 0]), up0))) / D;
+      tilt = (2 * Math.acos(Math.min(1, Math.abs(h.qNow.reduce((acc, x, i) => acc + x * qr0[i], 0))))) / D; // 라켓이 돈 각도
     }
     check(`${name}으로 60° 기울이기: 라켓이 더 기울고 손은 제자리`, tilt > 70 && worst < 0.05, `라켓 ${tilt.toFixed(0)}° · 손 이동 ${f(worst)}m`);
     step(q0);

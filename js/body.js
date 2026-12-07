@@ -28,11 +28,24 @@ export const TUNE = {
   tiltPitch: 1.25, // 라켓 앞뒤 기울기 키움
   tossGain: 1.15, // 카메라가 손 속도를 덜 재는 것 보정
   tossMin: 0.7, // 토스로 인정하는 손 위쪽 속도(m/s)
-  accLeak: 0.5, // 가속도로 적분한 속도가 잊히는 시간(초) — 센서 오차가 쌓이지 않게
+  accLeak: 1.5, // 가속도로 적분한 속도가 잊히는 시간(초) — 남는 속도는 카메라 비교(armCamTau)로 지움
+  armGain: 0.7, // 카메라를 쓸 때 폰으로 잰 손 이동(실제 m)을 마네킹 팔 크기로 줄이는 비율 (카메라도 마네킹 비율로 봄)
+  armCamTau: 0.3, // 카메라 두 장 사이 손 이동과 비교해 폰 손 속도를 바로잡는 시간(초)
   accDead: 0.35, // 이보다 작은 가속도(m/s²)는 잡음으로 보고 무시
   accSpinOff: [3, 8], // 폰 회전이 이 범위(rad/s)로 빨라질수록 가속도를 덜 믿음 (빠른 회전 땐 자이로가 담당)
   camTau: 0.15, // 카메라가 손 위치를 바로잡는 시간(초). 짧을수록 카메라를 더 믿음
-  accTau: 0.4, // 가속도로 얻은 이동이 카메라 몫으로 넘어가는 시간(초)
+  accTau: 0.8, // 가속도로 얻은 이동이 카메라 몫으로 넘어가는 시간(초)
+  accMax: 0.45, // 가속도로 옮기는 손 이동의 최대 거리(m)
+  bodyShareX: 1, // 폰 좌우 이동 중 '몸이 움직였다'고 보는 비율 (카메라가 늦게 보는 동안 몸을 먼저 옮김)
+  bodyShareZ: 0, // 폰 앞뒤 이동 중 몸 몫 (앞뒤는 팔을 뻗는 경우가 많아서 안 씀)
+  bodyPhoneMax: 0.2, // 폰으로 몸을 먼저 옮기는 최대 시간(초) — 그 뒤는 카메라 값
+  bodySpin: [1, 2.5], // 폰 회전이 이 범위(rad/s)로 빨라질수록 몸 이동으로 안 침 (휘두르기는 팔)
+  bodySpinAcc: [8, 25], // 회전 가속(rad/s²)이 이 범위로 커질수록 몸 이동으로 안 침 (휘두르기 시작·끝)
+  bodyLeak: 3.0, // 폰으로 잰 몸 속도가 잊히는 시간(초) — 치우침은 카메라 비교로 잡으니 길게
+  bodyPosTau: 0.06, // 폰으로 앞당긴 몸 위치를 카메라 값 쪽으로 당기는 시간(초) — 짧을수록 카메라를 더 믿음(더 떨림)
+  bodyCamTau: 0.4, // 카메라 두 장 사이 이동과 비교해 폰 몸 속도를 바로잡는 시간(초)
+  swingOn: [3, 8], // 폰 회전(rad/s)이 이 범위로 빨라질수록 '휘두르는 중'(공 쪽 보정을 크게)
+  readyTilt: (45 * Math.PI) / 180, // 영점 자세 = 라켓 머리가 상대 쪽으로 이만큼 기운 준비 자세
   vis: 0.3, // 이보다 확실하면 관절이 보인다고 봄 (낮을수록 후함)
   leadFrames: 1.5, // 앞당겨 예측: 화면에 실제로 보이기까지 걸리는 프레임 수만큼 폰 회전을 미리 계산
   leadMax: 0.06, // 앞당기는 최대 시간(초)
@@ -110,7 +123,10 @@ export class HumanPlayer {
     this.rootF = new OneEuro(TUNE.rootCut, TUNE.rootBeta);
     this.jointF = new OneEuro(TUNE.jointCut, TUNE.jointBeta);
     this.qUp = quat.fromAxisAngle([0, 1, 0], this.side > 0 ? Math.PI : 0); // 라켓을 세워 상대를 향한 자세
+    // 영점 자세(준비 자세): 세운 자세에서 라켓 머리를 상대 쪽으로 readyTilt만큼 기울임 (면도 그만큼 아래를 봄)
+    this.qZero = quat.mul(quat.fromAxisAngle(v3.cross([0, 1, 0], this.facing), TUNE.readyTilt), this.qUp);
     this.qOff = [0, 0, 0, 1]; // 손 → 라켓 (영점 때 쥔 자세만큼)
+    this.qRef = this.qUp; // 기울기를 키우는 기준 자세 (영점을 맞추면 준비 자세)
     this.qHand = this.qNow;
     this.wHand = [0, 0, 0];
     this.A = null; // 어깨 → 손목 (카메라 있을 때 상태)
@@ -123,6 +139,10 @@ export class HumanPlayer {
     this.paddle = { p: v3.add(this.base, [0.2 * this.side, 1.0, -0.3 * this.side]), q: this.qNow.slice(), v: [0, 0, 0], w: [0, 0, 0] };
     this.vTrans = [0, 0, 0]; // 회전으로 설명 안 되는 손의 이동 속도 (가속도 센서)
     this.transHist = [];
+    this.vArm = [0, 0, 0];
+    this.vaHist = []; // 팔 몫 손 속도 기록 (카메라 비교용)
+    this.vB = [0, 0, 0]; // 폰으로 잰 몸 속도 (실제 m/s, 수평) — 카메라가 찍은 뒤 구간만 씀
+    this.vBHist = [];
     this.leverR = [0, 0, 0];
     this.hasAccel = false;
     this.status = { body: false, bodyMsg: '카메라에 몸이 안 보여요', phone: false, calibrated: false, latency: 0, camLag: 0, poseHz: 0, phoneHz: 0 };
@@ -194,7 +214,8 @@ export class HumanPlayer {
     if (Math.hypot(hx, hy) < 0.3) return false; // 폰이 거의 눕혀져 있음
     this._setHeading(Math.atan2(hx, hy));
     const qh = this._handQ(sample.q);
-    this.qOff = full ? quat.mul(quat.conj(qh), this.qUp) : [0, 0, 0, 1];
+    this.qOff = full ? quat.mul(quat.conj(qh), this.qZero) : [0, 0, 0, 1];
+    this.qRef = full ? this.qZero : this.qUp; // 임시 영점(첫 샘플)은 폰 방향 그대로, 세운 자세 기준
     this.qHandCal = qh;
     this.psi = 0;
     this.An = null; // 카메라 없을 땐 지금 손 자세가 영점 손 위치
@@ -202,10 +223,10 @@ export class HumanPlayer {
   }
   // 손(=폰) 방향: 폰 뒷면 = 손바닥(포핸드 면), 폰 위쪽 = 라켓 머리 쪽
   _handQ(q) { return quat.mul(quat.mul(this.qM, q), [0, 1, 0, 0]); }
-  // 라켓 방향: 영점 보정 뒤, 세운 자세 기준으로 좌우·앞뒤 기울기를 키움 (세로축 회전은 그대로)
+  // 라켓 방향: 영점 보정 뒤, 영점(준비) 자세 기준으로 좌우·앞뒤 기울기를 키움 (세로축 회전은 그대로)
   _racketQ(qh) {
     const q0 = quat.mul(qh, this.qOff);
-    const Dq = quat.mul(q0, quat.conj(this.qUp));
+    const Dq = quat.mul(q0, quat.conj(this.qRef));
     const tl = Math.hypot(Dq[1], Dq[3]);
     if (tl < 1e-6) return q0;
     const tw = [0, Dq[1] / tl, 0, Dq[3] / tl];
@@ -218,7 +239,7 @@ export class HumanPlayer {
     const roll = v3.dot(ax, this.facing);
     const g = TUNE.tiltPitch + (TUNE.tiltRoll - TUNE.tiltPitch) * roll * roll;
     const th2 = Math.PI * (1 - Math.pow(Math.max(0, 1 - th / Math.PI), g));
-    return quat.mul(quat.mul(tw, quat.fromAxisAngle(ax, th2)), this.qUp);
+    return quat.mul(quat.mul(tw, quat.fromAxisAngle(ax, th2)), this.qRef);
   }
   _phoneToGame(q) { return this._racketQ(this._handQ(q)); }
   updatePhone(now, link, net) {
@@ -299,10 +320,44 @@ export class HumanPlayer {
     const sp = v3.len(v);
     if (sp > 3) v = v3.mul(v, 3 / sp);
     this.vTrans = v;
-    // 짧은 이동만 남기고 천천히 0으로 (긴 이동은 카메라 몫)
-    let d = v3.add(v3.mul(this.dAcc, Math.exp(-dt / TUNE.accTau)), v3.mul(v, dt));
+    // 몸 몫: 카메라를 쓸 때, 폰 이동 중 좌우·앞뒤 일부를 '몸이 움직인 것'으로 봄 → 카메라가 늦게 보는 동안 몸을 먼저 옮김
+    const share = (x) => v3.add(v3.mul(this.right, v3.dot(x, this.right) * TUNE.bodyShareX), v3.mul(this.facing, v3.dot(x, this.facing) * TUNE.bodyShareZ));
+    let va = v;
+    if (!this.noCam) {
+      // 몸 쪽은 한 샘플 늦게(앞뒤 샘플을 다 보고) 판단: 휘두르기 시작 순간은 회전보다 가속이 먼저 와서, 앞 샘플만 보면 못 거름
+      const cur = { ts, dt, a: [aRes[0], 0, aRes[2]], wG };
+      const pb = this.pendB;
+      this.pendB = cur;
+      if (pb) {
+        // 휘두르는 중(빨리 돌거나 회전이 빨라지고 느려질 때)엔 몸 이동으로 안 치고, 쌓인 몸 속도도 빨리 잊음
+        const spin = Math.max(v3.len(pb.wG), v3.len(wG), pb.wPrev ? v3.len(pb.wPrev) : 0);
+        const span = pb.tPrev != null ? ts - pb.tPrev : dt + pb.dt;
+        const acc = span > 1e-3 ? v3.len(v3.sub(wG, pb.wPrev || pb.wG)) / span : 0;
+        const bt = clamp(1 - (spin - TUNE.bodySpin[0]) / (TUNE.bodySpin[1] - TUNE.bodySpin[0]), 0, 1)
+          * clamp(1 - (acc - TUNE.bodySpinAcc[0]) / (TUNE.bodySpinAcc[1] - TUNE.bodySpinAcc[0]), 0, 1);
+        this.bodyTrust = bt;
+        const leak = bt > 0.5 ? TUNE.bodyLeak : 0.1;
+        let vb = v3.add(v3.mul(this.vB, Math.exp(-pb.dt / leak)), v3.mul(pb.a, pb.dt * bt));
+        const sb = v3.len(vb);
+        if (sb > 3) vb = v3.mul(vb, 3 / sb);
+        this.vB = vb;
+        this.vBHist.push({ t: pb.ts, v: vb, dt: pb.dt, busy: v3.len(pb.a) * bt > 1.5 });
+        while (this.vBHist.length > 2 && this.vBHist[0].t < pb.ts - 0.6) this.vBHist.shift();
+      }
+      cur.wPrev = pb ? pb.wG : null;
+      cur.tPrev = pb ? pb.ts : null;
+      va = v3.sub(v, share(v));
+    }
+    this.vArm = va;
+    this.vaHist.push({ t: ts, v: va, busy: v3.len(aRes) > 1.5 });
+    while (this.vaHist.length > 2 && this.vaHist[0].t < ts - 0.6) this.vaHist.shift();
+    // 짧은 이동만 남기고 천천히 0으로 (긴 이동은 카메라 몫). 몸 몫은 빼고 팔 몫만
+    const keep = Math.exp(-dt / TUNE.accTau);
+    let d = v3.add(v3.mul(this.dAcc, keep), v3.mul(va, dt * (this.noCam ? 1 : TUNE.armGain)));
+    // 카메라를 쓰면 줄어든 몫은 버리지 않고 손 위치(A)로 넘김 → 폰 몫이 줄어도 손이 처지지 않고, 카메라는 진짜 오차만 고침
+    if (!this.noCam && this.A) this.aMove = v3.add(this.aMove || [0, 0, 0], v3.mul(this.dAcc, 1 - keep));
     const L = v3.len(d);
-    if (L > 0.3) d = v3.mul(d, 0.3 / L);
+    if (L > TUNE.accMax) d = v3.mul(d, TUNE.accMax / L);
     this.dAcc = d;
     this.transHist.push({ t: ts, d });
     while (this.transHist.length > 2 && this.transHist[0].t < ts - 1.0) this.transHist.shift();
@@ -316,7 +371,35 @@ export class HumanPlayer {
   _dAccNow(t) {
     const last = this.transHist[this.transHist.length - 1];
     if (!last) return [0, 0, 0];
-    return v3.add(last.d, v3.mul(this.vTrans, clamp(t + (this.lead || 0) - last.t, 0, 0.08)));
+    return v3.add(last.d, v3.mul(this.vArm, clamp(t + (this.lead || 0) - last.t, 0, 0.08)));
+  }
+  // 카메라가 찍은 뒤(t0 ~ t)로 폰이 잰 몸 이동 (실제 m, 몸 몫 비율 적용). 짧은 구간만 쓰니 오차가 거의 안 쌓임
+  _bodyDispRaw(t0, t, ahead = false) {
+    const h = this.vBHist;
+    if (!h.length) return [0, 0, 0];
+    let d = [0, 0, 0], prevT = t0;
+    for (const x of h) {
+      if (x.t <= t0) continue;
+      if (x.t > t) break;
+      d = v3.add(d, v3.mul(x.v, x.t - prevT));
+      prevT = x.t;
+    }
+    const last = h[h.length - 1];
+    const tail = ahead ? clamp(t + (this.lead || 0) - Math.max(prevT, last.t), 0, 0.08) : Math.max(0, Math.min(t, last.t) - prevT);
+    return v3.add(d, v3.mul(ahead ? last.v : this._vBAt(t), tail));
+  }
+  // 몸 이동(실제 m, 몸 몫) → 게임 이동 (게임은 몸 이동을 키움)
+  _bodyGame(d) {
+    return v3.add(v3.mul(this.right, v3.dot(d, this.right) * TUNE.ampX), v3.mul(this.facing, v3.dot(d, this.facing) * TUNE.ampZ));
+  }
+  _bodyDisp(t0, t, ahead = true) {
+    const d = this._bodyDispRaw(t0, t, ahead);
+    return v3.add(v3.mul(this.right, v3.dot(d, this.right) * TUNE.bodyShareX), v3.mul(this.facing, v3.dot(d, this.facing) * TUNE.bodyShareZ));
+  }
+  _vBAt(t) {
+    const h = this.vBHist;
+    for (let k = h.length - 1; k >= 0; k--) if (h[k].t <= t) return h[k].v;
+    return h.length ? h[0].v : this.vB;
   }
 
   // ---------- 카메라 ----------
@@ -434,7 +517,15 @@ export class HumanPlayer {
     const rel = {};
     JOINTS.forEach((k, idx) => { rel[k] = [sm[idx * 3], sm[idx * 3 + 1], sm[idx * 3 + 2]]; });
     const rootPrev = this.cam ? this.cam.root : rootT;
-    const rootS = this.rootF.filter([rootT[0], hipY, rootT[2]], dt);
+    let rootS = this.rootF.filter([rootT[0], hipY, rootT[2]], dt);
+    // 폰이 있으면 몸 위치(좌우·앞뒤)는 필터 대신: 지난 값 + 그 사이 폰이 잰 이동, 그걸 카메라 값 쪽으로 조금씩 당김 (필터 지연이 없음)
+    const lastV = this.vBHist[this.vBHist.length - 1];
+    if (this.cam && this.cam.fused && this.hasAccel && !this.noCam && lastV && performance.now() / 1000 - lastV.t < 0.3 && dt < 0.3) {
+      const pred = v3.add(this.cam.fused, this._bodyGame(this._bodyDisp(this.cam.t, tCam, false)));
+      const K = 1 - Math.exp(-dt / TUNE.bodyPosTau);
+      rootS = [pred[0] + (rootT[0] - pred[0]) * K, rootS[1], pred[2] + (rootT[2] - pred[2]) * K];
+    }
+    const fused = rootS;
     this.rootVel = v3.lerp(this.rootVel, v3.mul(v3.sub(rootS, rootPrev), 1 / dt), TUNE.rootVelK);
     // 라켓 팔 회전 중심(팔꿈치~어깨)의 속도: 밀어내기처럼 회전 없는 움직임도 라켓 속도에 넣기 위해
     const pivotW = v3.add(rootS, rel[Rr + 'Sh']);
@@ -444,7 +535,7 @@ export class HumanPlayer {
       if (sp > 4) pv = v3.mul(pv, 4 / sp); // 인식이 튈 때 과한 속도 방지
       this.pivotVel = v3.lerp(this.pivotVel || [0, 0, 0], pv, 0.4);
     }
-    this.cam = { t: tCam, rel, root: rootS, pivot: pivotW, meas };
+    this.cam = { t: tCam, rel, root: rootS, fused, pivot: pivotW, meas, raw: rootT, prevRaw: this.cam ? this.cam.raw : null, prevT: this.cam ? this.cam.t : null };
     this.camSeq++;
     // 빈손(토스) 속도: 마네킹 비율로 바꾸기 전, 실제 손목 위치(엉덩이 기준, m)로 잼
     const fw = this.freeSide === 'l' ? M.lWr : M.rWr;
@@ -490,6 +581,11 @@ export class HumanPlayer {
   update(now) {
     const t = now / 1000;
     if (this.easy) this._detectSwing(t);
+    // 휘두르는 정도 0~1 (최근 0.25초 안의 가장 빠른 회전 기준): 공 쪽 보정을 휘두를 때만 크게
+    const dtS = this.lastSwingT != null ? clamp(t - this.lastSwingT, 0, 0.1) : 0;
+    this.lastSwingT = t;
+    this.swingPeak = Math.max(v3.len(this.wHand || [0, 0, 0]), (this.swingPeak || 0) * Math.exp(-dtS / 0.25));
+    this.swingK = clamp((this.swingPeak - TUNE.swingOn[0]) / (TUNE.swingOn[1] - TUNE.swingOn[0]), 0, 1);
     const cam = this.cam;
     const R = this.racket, hs = R === 'r' ? 1 : -1;
     let J;
@@ -501,7 +597,29 @@ export class HumanPlayer {
       }
       // 몸 위치는 카메라 사이를 부드럽게 이어 줌
       const age = clamp(t - cam.t, 0, TUNE.bodyPredict);
-      const root = v3.add(cam.root, v3.mul([this.rootVel[0], 0, this.rootVel[2]], age));
+      // 폰이 있으면: 카메라가 찍은 뒤로 폰이 잰 만큼(몸 몫) 먼저 옮김 (게임은 몸 이동을 키우니 같은 배율로)
+      // 폰이 없으면: 카메라로 잰 속도로 앞당김
+      let root;
+      const lastV = this.vBHist[this.vBHist.length - 1];
+      if (this.hasAccel && lastV && t - lastV.t < 0.2) {
+        // 폰 몸 속도는 카메라가 본 속도로 천천히 바로잡음 (새는 적분이 한쪽으로 쏠리는 것 방지)
+        if (this.vbSeq !== this.camSeq) {
+          this.vbSeq = this.camSeq;
+          // 카메라 두 장 사이에 몸이 움직인 거리 vs 같은 시간 동안 폰이 잰 거리 → 차이만큼 폰 속도를 고침 (시점이 정확히 맞음)
+          const dtc = cam.prevT != null ? cam.t - cam.prevT : 0;
+          if (cam.prevRaw && dtc > 0.01 && dtc < 0.3) {
+            const dc = v3.sub(cam.raw, cam.prevRaw);
+            const camD = v3.add(v3.mul(this.right, v3.dot(dc, this.right) / TUNE.ampX), v3.mul(this.facing, v3.dot(dc, this.facing) / TUNE.ampZ));
+            const phD = this._bodyDispRaw(cam.prevT, cam.t);
+            const err = v3.mul(v3.sub(camD, phD), 1 / dtc);
+            // 폰이 가속을 재는 동안엔 안 고침 (팔만 움직일 때 반대로 고쳤다가 끝나고 거꾸로 밀리는 것 방지). 조용할 때 남은 속도만 지움
+            const busy = this.vBHist.some((x) => x.t > cam.prevT - 0.05 && x.t <= cam.t && x.busy);
+            if (!busy) this.vB = v3.add(this.vB, v3.mul([err[0], 0, err[2]], 1 - Math.exp(-dtc / TUNE.bodyCamTau)));
+          }
+        }
+        const d = this._bodyDisp(t - clamp(t - cam.t, 0, TUNE.bodyPhoneMax), t);
+        root = v3.add(cam.root, this._bodyGame(d));
+      } else root = v3.add(cam.root, v3.mul([this.rootVel[0], 0, this.rootVel[2]], age));
       J = {};
       for (const k of JOINTS) J[k] = v3.add(root, cam.rel[k]);
       // 새 카메라 값이 오면 지난 화면 자세에서 튀지 않게, 차이를 짧게 줄여 가며 이어 줌
@@ -557,6 +675,7 @@ export class HumanPlayer {
     } else {
       // 카메라: 어깨 → 손목 상태. 폰이 세로축으로 돈 만큼 바로 돌리고, 카메라로 천천히 바로잡음
       if (!this.A) this.A = v3.sub(J[R + 'Wr'], S);
+      if (this.aMove) { this.A = v3.add(this.A, this.aMove); this.aMove = null; }
       if (this.qHandPrev) {
         const d = quat.mul(qh, quat.conj(this.qHandPrev));
         const dpsi = 2 * Math.atan2(d[1], d[3]);
@@ -569,6 +688,25 @@ export class HumanPlayer {
         this.usedCamSeq = this.camSeq;
         // 바로잡을 양만 정해 두고, 실제로는 매 프레임 조금씩 옮김 (카메라 값이 올 때 손이 툭 튀지 않게)
         if (cam.meas) this.aErr = v3.sub(cam.meas, this._aAt(cam.t));
+        // 폰 손 속도 바로잡기: 카메라 두 장 사이 손 이동(어깨 기준) vs 같은 시간 폰이 잰 팔 이동 → 남는 속도(새는 적분 쏠림)를 지움
+        if (cam.meas && this.prevMeas && this.hasAccel) {
+          const dtm = cam.t - this.prevMeas.t;
+          if (dtm > 0.01 && dtm < 0.3) {
+            let dph = [0, 0, 0], pt = this.prevMeas.t;
+            let busy = false;
+            for (const x of this.vaHist) { if (x.t <= this.prevMeas.t - 0.05) continue; if (x.t > cam.t) break; busy = busy || x.busy; if (x.t <= this.prevMeas.t) continue; dph = v3.add(dph, v3.mul(x.v, (x.t - pt) * TUNE.armGain)); pt = x.t; }
+            const e = v3.mul(v3.sub(v3.sub(cam.meas, this.prevMeas.m), dph), 1 / dtm);
+            const k = busy ? 0 : 1 - Math.exp(-dtm / TUNE.armCamTau); // 가속 중엔 안 고침, 조용할 때 남은 속도만 지움
+            // 팔 몫만큼만 손 속도에 되돌림 (몸 몫인 축은 몸 쪽에서 따로 고침)
+            const er = v3.dot(e, this.right), ef = v3.dot(e, this.facing);
+            let dv = v3.mul(v3.add(v3.add(TUNE.bodyShareX < 0.95 ? v3.mul(this.right, er / (1 - TUNE.bodyShareX)) : [0, 0, 0], v3.mul(this.facing, ef / (1 - TUNE.bodyShareZ))), [0, e[1], 0]), 1 / TUNE.armGain);
+            dv = v3.mul(dv, k);
+            const dl = v3.len(dv);
+            if (dl > 0.3) dv = v3.mul(dv, 0.3 / dl); // 인식이 튈 때 한 번에 크게 안 바뀌게
+            this.vTrans = v3.add(this.vTrans, dv);
+          }
+        }
+        if (cam.meas) this.prevMeas = { t: cam.t, m: cam.meas };
       }
       if (this.aErr) {
         const dtF = this.lastAErrT != null ? clamp(t - this.lastAErrT, 0, 0.1) : 0;

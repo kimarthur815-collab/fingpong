@@ -286,7 +286,9 @@ function accRun({ dur, accAt, wAt, cam = true }) {
   pose(0, 45, 0);
   h.calibrate({ q: eulerToQuat(0, 45, 0) }, true);
   const n0 = quat.rotate(pose(0, 45, 0), [0, 0, 1]);
-  check('기울여 쥔 영점 → 라켓 서 있음', n0[2] < -0.99, `면 ${n0.map(f)}`);
+  check('기울여 쥔 영점 → 준비 자세 (라켓 머리가 앞으로 45°, 면은 앞·아래)', Math.abs(n0[1] + Math.SQRT1_2) < 0.02 && Math.abs(n0[2] + Math.SQRT1_2) < 0.02, `면 ${n0.map(f)}`);
+  const nUp = quat.rotate(pose(0, 90, 0), [0, 0, 1]);
+  check('폰을 세우면 라켓 면도 거의 상대 쪽', nUp[2] < -0.95, `면 ${nUp.map(f)}`);
   const n1 = quat.rotate(pose(0, 15, 0), [0, 0, 1]);
   check('위를 앞으로 더 기울이면 면이 아래로', n1[1] < -0.4 && n1[2] < 0, `면 ${n1.map(f)}`);
   const n2 = quat.rotate(pose(30, 45, 0), [0, 0, 1]);

@@ -52,8 +52,8 @@
   .pick.atk b { color:#ff8a65; } .pick.def b { color:#7fb2ff; }
 </style>
 <script src="vendor/peerjs.min.js"></script>
-<script type="importmap" id="vmap">{"imports": {"./js/ability.js": "./js/ability.js?v=7bc3b1d9", "./js/ai-worker.js": "./js/ai-worker.js?v=7bc3b1d9", "./js/ai.js": "./js/ai.js?v=7bc3b1d9", "./js/arm.js": "./js/arm.js?v=7bc3b1d9", "./js/avatar.js": "./js/avatar.js?v=7bc3b1d9", "./js/body.js": "./js/body.js?v=7bc3b1d9", "./js/device.js": "./js/device.js?v=7bc3b1d9", "./js/easy.js": "./js/easy.js?v=7bc3b1d9", "./js/game.js": "./js/game.js?v=7bc3b1d9", "./js/main.js": "./js/main.js?v=7bc3b1d9", "./js/net.js": "./js/net.js?v=7bc3b1d9", "./js/phone.js": "./js/phone.js?v=7bc3b1d9", "./js/physics.js": "./js/physics.js?v=7bc3b1d9", "./js/pose-worker.js": "./js/pose-worker.js?v=7bc3b1d9", "./js/pose.js": "./js/pose.js?v=7bc3b1d9", "./js/records.js": "./js/records.js?v=7bc3b1d9", "./js/rules.js": "./js/rules.js?v=7bc3b1d9", "./js/scene.js": "./js/scene.js?v=7bc3b1d9", "./js/sfx.js": "./js/sfx.js?v=7bc3b1d9", "./vendor/mediapipe/vision_bundle.js": "./vendor/mediapipe/vision_bundle.js?v=7bc3b1d9", "./vendor/qrcode.js": "./vendor/qrcode.js?v=7bc3b1d9", "./vendor/three.min.js": "./vendor/three.min.js?v=7bc3b1d9"}}</script>
-<script type="module" src="js/phone.js?v=7bc3b1d9"></script>
+<script type="importmap" id="vmap">{"imports": {"./js/ability.js": "./js/ability.js?v=ec597909", "./js/ai-worker.js": "./js/ai-worker.js?v=ec597909", "./js/ai.js": "./js/ai.js?v=ec597909", "./js/arm.js": "./js/arm.js?v=ec597909", "./js/avatar.js": "./js/avatar.js?v=ec597909", "./js/body.js": "./js/body.js?v=ec597909", "./js/device.js": "./js/device.js?v=ec597909", "./js/easy.js": "./js/easy.js?v=ec597909", "./js/game.js": "./js/game.js?v=ec597909", "./js/main.js": "./js/main.js?v=ec597909", "./js/net.js": "./js/net.js?v=ec597909", "./js/phone.js": "./js/phone.js?v=ec597909", "./js/physics.js": "./js/physics.js?v=ec597909", "./js/pose-worker.js": "./js/pose-worker.js?v=ec597909", "./js/pose.js": "./js/pose.js?v=ec597909", "./js/records.js": "./js/records.js?v=ec597909", "./js/rules.js": "./js/rules.js?v=ec597909", "./js/scene.js": "./js/scene.js?v=ec597909", "./js/sfx.js": "./js/sfx.js?v=ec597909", "./vendor/mediapipe/vision_bundle.js": "./vendor/mediapipe/vision_bundle.js?v=ec597909", "./vendor/qrcode.js": "./vendor/qrcode.js?v=ec597909", "./vendor/three.min.js": "./vendor/three.min.js?v=ec597909"}}</script>
+<script type="module" src="js/phone.js?v=ec597909"></script>
 </head>
 <body>
 <main>
@@ -66,7 +66,7 @@
   <section id="main" hidden>
     <div class="card"><div id="status">연결 중…</div><div class="hint" id="sub"></div></div>
     <div id="check">
-      <div class="card" style="margin-bottom:14px">폰을 <b>라켓 쥐듯 편한 자세로</b> 쥐고, <b>폰 뒷면(빨간 면)이 화면 쪽</b>을 보게 한 채 영점 맞추기를 누르세요. 그 자세가 '라켓을 세운 자세'가 돼요.</div>
+      <div class="card" style="margin-bottom:14px">폰을 <b>탁구 준비 자세</b>로 쥐세요: 폰 위쪽을 상대 쪽으로 45°쯤 기울이고, <b>폰 뒷면(빨간 면)이 화면 쪽</b>을 보게. 그대로 영점 맞추기를 누르면 화면 라켓도 준비 자세가 돼요.</div>
       <div class="row" style="margin-bottom:14px">
         <button id="handR" class="seg on">오른손 라켓</button>
         <button id="handL" class="seg">왼손 라켓</button>
