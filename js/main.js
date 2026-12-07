@@ -3,7 +3,7 @@ import { Scene3D, PLAYER_COLORS } from './scene.js';
 import { PoseTracker, assign, drawPreview } from './pose.js';
 import { HumanPlayer, proceduralJoints, TUNE } from './body.js';
 import { DisplayNet } from './net.js';
-import { Game } from './game.js';
+import { Game, REPLAY } from './game.js';
 import { computeServe, computeReturn } from './ai.js';
 import { TABLE } from './physics.js';
 import qrcode from '../vendor/qrcode.js';
@@ -660,7 +660,7 @@ function frame(now) {
       scene3d.setTwins(i, !rf && !!(g.ab && g.ab.twins[i]), (humans[i] && humans[i].right) || [1, 0, 0]);
     }
     $('#hud').classList.toggle('slowmo', !rf && g.timeScale < 1);
-    if (rf) scene3d.setBall(rf.ball, rf.w, dt * g.replay.speed, true);
+    if (rf) scene3d.setBall(rf.ball, rf.w, dt * (g.replay.t < g.replay.slowFrom ? REPLAY.fast : REPLAY.slow), true);
     else scene3d.setBall(g.world.ball.p, g.world.ball.w, dt * g.speed, true);
     const viewOf = (i, rect) => (humans[i].view === 'fp'
       ? { player: i, rect, fp: true, eye: humans[i].eye(), fog: !!(g.ab && g.ab.fog[1 - i]) }
