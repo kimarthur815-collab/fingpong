@@ -548,10 +548,12 @@ export class Scene3D {
       } else if (v.hero) {
         // 경기 끝: 이긴 사람 마네킹 주위를 천천히 돎
         cam = this.heroCam;
-        const c = v.hero.center, a = v.hero.angle;
+        const c = v.hero.center, a = v.hero.angle, D = v.hero.dist || 4.2;
         // 점수판이 화면 아래를 덮으니, 사람이 화면 위쪽에 오게 조금 아래를 봄
-        cam.position.set(c[0] + Math.sin(a) * 4.2, c[1] + 0.1, c[2] + Math.cos(a) * 4.2);
-        cam.lookAt(c[0], c[1] - 0.62, c[2]);
+        cam.position.set(c[0] + Math.sin(a) * D, c[1] + (v.hero.lift ?? 0.1), c[2] + Math.cos(a) * D);
+        // shift: 보는 점을 카메라 기준 왼쪽으로 옮겨 사람이 화면 오른쪽에 오게
+        const sh = v.hero.shift || 0;
+        cam.lookAt(c[0] - Math.cos(a) * sh, c[1] - (v.hero.drop ?? 0.62), c[2] + Math.sin(a) * sh);
       } else if (v.fp) {
         cam = this.cams[v.player];
         this._fpCam(v.player, v.eye, dt, w / h);

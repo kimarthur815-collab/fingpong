@@ -12,6 +12,7 @@ import { Sfx } from './sfx.js';
 import { Records } from './records.js';
 import { ABIL, KIND_NAME, HITCH_HOLD } from './ability.js';
 import { icon } from './icons.js';
+import { TWERK, danceSetup, twerkJoints, blendJoints, blendPaddle, danceWeight } from './dance.js';
 
 const $ = (s) => document.querySelector(s);
 const HL = TABLE.L / 2;
@@ -637,6 +638,9 @@ function updateAbilityHud(g) {
 function showOver(e) {
   const w = e.winner;
   $('#overTitle').textContent = app.mode === 'online' ? (w === app.localIndex ? '승리!' : '패배') : `${name(w)} 승리!`;
+  // 이긴 마네킹의 한마디 (춤추면서 약 올림)
+  const T = ['약 오르지~?', '메롱~ 엉덩이나 보시지', '이게 실력 차이야', '다음엔 좀 치고 와', '엉덩이로 쳐도 이기겠다', '공 어디 갔게~?'];
+  $('#overTaunt').textContent = `“${T[Math.floor(Math.random() * T.length)]}”`;
   $('#overScore').textContent = e.games && app.bestOf > 1 ? `게임 ${e.games[0]} : ${e.games[1]}` : `${e.score[0]} : ${e.score[1]}`;
   const guest = app.mode === 'online' && net.remote && net.remote.guest;
   $('#againBtn').hidden = guest;
@@ -768,21 +772,35 @@ function frame(now) {
     });
     if (rf) views.push({ replay: true, ball: rf.ball, rect: [0, 0, 1, 1] }); // 리플레이는 옆에서 보는 중계 시점
     else if (g.state === 'over' && g.match.winner >= 0) {
-      // 경기 끝: 이긴 사람 주위를 천천히 돎
-      const wi = g.match.winner, J = scene3d.avatars[wi].parts.torso.position, side = wi === 0 ? 1 : -1;
+      // 경기 끝: 이긴 마네킹이 진 사람 쪽에 엉덩이를 대고 흔들며 놀림 (비트에 맞춰)
+      const wi = g.match.winner, side = wi === 0 ? 1 : -1, live = v.avatars[wi];
       app.heroT = (app.heroT || 0) + dt;
-      views.push({ hero: { center: [J.x, J.y + 0.35, J.z], angle: (side > 0 ? Math.PI : 0) + 0.6 * Math.sin(0.4 + app.heroT * 0.35) }, rect: [0, 0, 1, 1] }); // 앞쪽에서 좌우로 천천히
+      const d = (app.dance ||= danceSetup(side, live ? live.hip : [0, 0.9, side * (TABLE.L / 2 + 0.65)]));
+      if (app.heroT >= TWERK.start) sfx.grooveStart(TWERK.bpm);
+      sfx.grooveTick();
+      const gt = sfx.grooveTime();
+      const tw = twerkJoints({ root: d.root, face: d.face, t: gt ?? app.heroT - TWERK.start, hand: (humans[wi] && humans[wi].hand) || 'R' });
+      const w = danceWeight(app.heroT);
+      scene3d.avatars[wi].update(blendJoints(live, tw.J, w));
+      const lp = v.paddles[wi], bp2 = blendPaddle(lp, tw.paddle, w);
+      scene3d.setPaddle(wi, bp2.p, bp2.q);
+      // 가로: 카드가 왼쪽이라 마네킹은 오른쪽에 / 세로: 카드가 아래 절반이라 마네킹은 위쪽에
+      const wide = innerWidth / innerHeight >= 1.25;
+      const cam = wide ? { dist: TWERK.camDist, drop: 0.45, shift: 0.6 } : { dist: TWERK.camDist + 0.5, drop: 1.33, shift: 0 };
+      views.push({ hero: { center: [d.root[0], 1.0, d.root[2]], angle: d.a0 + 0.3 * Math.sin(app.heroT * 0.35), lift: 0.25, ...cam }, rect: [0, 0, 1, 1] });
     } else if (cv) {
       // 컷인: 화면 하나로 (내 시점에서 공으로 다가갔다 돌아옴)
       const vi = app.local.includes(g.cine.who) ? g.cine.who : app.local[0];
       views.push({ ...viewOf(vi, [0, 0, 1, 1]), cine: cv });
     } else if (app.mode === 'local') views.push(viewOf(0, [0, 0, 0.5, 1]), viewOf(1, [0.5, 0, 0.5, 1]));
     else views.push(viewOf(app.mode === 'online' ? app.localIndex : 0, [0, 0, 1, 1]));
-    if (g.state !== 'over') app.heroT = 0;
+    if (g.state !== 'over') { app.heroT = 0; app.dance = null; sfx.grooveStop(); }
     checkMatchPoint(g);
     if (app.screen === 'hud') updateHud();
     $('#splitLine').hidden = app.mode !== 'local' || !!rf || !!cv || g.state === 'over';
   } else {
+    sfx.grooveStop();
+    app.dance = null;
     const t = now / 1000;
     idleView(t);
     views.push({ orbit: t, rect: [0, 0, 1, 1] });

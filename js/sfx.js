@@ -147,5 +147,30 @@ export class Sfx {
     list.forEach((f, i) => this._tone(t0 + i * gap, f, len, peak, 'triangle'));
   }
   point() { this._notes([660, 880], 0.11, 0.18, 0.18); }
+  // 경기 끝 놀리기 춤 비트 (매 프레임 grooveTick으로 조금씩 앞서 예약)
+  grooveStart(bpm) {
+    if (!this.ok || this.gr) return;
+    this.gr = { t0: this.ctx.currentTime + 0.05, s8: 30 / bpm, next: 0 };
+  }
+  grooveStop() { this.gr = null; }
+  grooveTime() { return this.gr && this.ok ? this.ctx.currentTime - this.gr.t0 : null; }
+  grooveTick() {
+    const g = this.gr;
+    if (!g || !this.ok) return;
+    const now = this.ctx.currentTime;
+    while (g.t0 + g.next * g.s8 < now + 0.15) {
+      const k = g.next++, t = g.t0 + k * g.s8, st = k % 8, bar = Math.floor(k / 8);
+      if (t < now - 0.02) continue;
+      if (st === 0 || st === 3) this._tone(t, 125, 0.28, 0.55, 'sine', 0.32); // 쿵
+      if (st === 2 || st === 6) this._noise(t, 1600, 0.9, 0.13, 0.3); // 짝
+      this._noise(t, 8500, 1.4, st === 7 ? 0.12 : 0.035, 0.07); // 츠
+      if (st === 0 || st === 4 || st === 5) this._tone(t, [55, 55, 65.4, 49][bar % 4] * (st === 5 ? 2 : 1), 0.22, 0.22, 'triangle'); // 둥
+      // 놀리는 가락 (솔-미-라-솔-미), 네 마디마다
+      if (bar % 4 === 0) {
+        const n = { 0: 784, 2: 659, 3: 880, 4: 784, 6: 659 }[st];
+        if (n) this._tone(t, n, st === 6 ? 0.3 : 0.16, 0.09, 'square');
+      }
+    }
+  }
   over(win = true) { this._notes(win ? [523, 659, 784, 1047] : [523, 440, 349], 0.13, 0.3, 0.2); }
 }
