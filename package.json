@@ -3,6 +3,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node tests/physics.test.mjs && node tests/rules.test.mjs && node tests/body.test.mjs && node tests/help.test.mjs && node tests/ability.test.mjs && node tests/arm.test.mjs && node tests/easy.test.mjs && node tests/judge.test.mjs && node tests/ability2.test.mjs"
+    "test": "node tests/physics.test.mjs && node tests/rules.test.mjs && node tests/body.test.mjs && node tests/help.test.mjs && node tests/ability.test.mjs && node tests/arm.test.mjs && node tests/easy.test.mjs && node tests/judge.test.mjs && node tests/ability2.test.mjs && node tests/assign.test.mjs"
   }
 }

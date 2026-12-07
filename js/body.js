@@ -443,7 +443,10 @@ export class HumanPlayer {
     this.lastSeen = tNow;
     // 화면 가장자리 경고: 어깨가 화면 끝 6% 안에 들어오면 (화면 왼쪽 = 실제로는 사람의 오른쪽)
     const xs = [lm[M.lSh].x, lm[M.rSh].x];
-    this.status.edge = Math.min(...xs) < 0.06 ? -1 : Math.max(...xs) > 0.94 ? 1 : 0;
+    // 두 명이면 가운데 선도 끝: 넘어가면 옆 사람과 섞여서 아바타가 튀거나 바뀜
+    const lo = this.lane > 0.55 ? 0.5 : 0.06, hi = this.lane < 0.45 ? 0.5 : 0.94;
+    this.status.edge = Math.min(...xs) < lo ? -1 : Math.max(...xs) > hi ? 1 : 0;
+    this.status.edgeMid = (this.status.edge < 0 && lo === 0.5) || (this.status.edge > 0 && hi === 0.5);
     this.lastEdge = this.status.edge;
     this.status.poseHz = this._hz('pose', tNow);
     this.status.camLag = this.status.camLag ? this.status.camLag * 0.7 + (tNow - tCam) * 0.3 : tNow - tCam;

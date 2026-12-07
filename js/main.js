@@ -193,8 +193,10 @@ async function enterPrep(mode, localIndex) {
   app.remoteReady = false;
   app.starting = 0;
   app.localIndex = localIndex;
+  tracker.asgPrev = []; tracker.lastAsg = null;
   for (const h of humans) { h.readyFlag = false; h.cam = null; h.depthCalib = null; h.scale = null; }
   if (mode === 'local') { humans[0].lane = 0.75; humans[1].lane = 0.25; } else humans[localIndex].lane = 0.5;
+  $('#prepHint').textContent = mode === 'local' ? '폰 두 대로 QR을 각각 찍고, 1P는 왼쪽 · 2P는 오른쪽에 서세요' : '폰으로 QR을 찍어 연결한 뒤, 카메라 앞에서 몸이 잘 따라 움직이는지 확인하세요';
   buildPrepCards();
   show('prep');
   $('#remoteState').hidden = mode !== 'online';
@@ -569,6 +571,8 @@ function updateHud() {
   msg.textContent = g.message;
   msg.classList.toggle('big', g.state === 'countdown');
   const warn = $('#warn');
+  // 리플레이·점수 연출 중에 폰이 끊겼으면 그때는 멈추지 않았으니, 경기로 돌아오는 순간 멈춤
+  if (g.mode !== 'online' && (g.state === 'play' || g.state === 'countdown') && app.local.some((i) => g.kind[i] === 'human' && !net.phones.get(slotOf(i)))) { g.pausedFrom = g.state; g.state = 'paused'; }
   if (g.state === 'paused') {
     const lost = app.local.filter((i) => !net.phones.get(slotOf(i)));
     warn.hidden = false;
@@ -597,7 +601,8 @@ function updateHud() {
     el.style.left = split && i === 1 ? '50%' : '0';
     el.style.right = split && i === 0 ? '50%' : '0';
     // 화면 왼쪽 끝(edge -1)에 찍힘 = 사람이 자기 오른쪽으로 너무 감 → 왼쪽으로
-    const t = edge < 0 ? '← 안으로' : edge > 0 ? '안으로 →' : '카메라 안으로';
+    const mid = !lost && h.status.edgeMid;
+    const t = mid ? (edge < 0 ? '← 옆 사람과 너무 가까워요' : '옆 사람과 너무 가까워요 →') : edge < 0 ? '← 안으로' : edge > 0 ? '안으로 →' : '카메라 안으로';
     const sp = el.firstChild;
     if (sp.textContent !== t) sp.textContent = t;
   }
@@ -670,7 +675,7 @@ function frame(now) {
   if (tracker.ok && !noCamNow() && (app.screen === 'prep' || app.screen === 'hud' || app.screen === 'over')) {
     const r = tracker.update();
     if (r) {
-      const asg = assign(r.poses, app.local.length);
+      const asg = tracker.lastAsg = assign(r.poses, app.local.length, tracker.asgPrev ||= [], now / 1000);
       app.local.forEach((i, k) => {
         if (asg[k]) humans[i].onPose(asg[k], r.tCam, tracker.aspect);
         else humans[i].status.body = false;

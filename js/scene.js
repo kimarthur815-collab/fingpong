@@ -518,7 +518,7 @@ export class Scene3D {
       const w = Math.round(v.rect[2] * W), h = Math.round(v.rect[3] * H);
       r.setViewport(x, y, w, h);
       r.setScissor(x, y, w, h);
-      let cam;
+      let cam, hid = null;
       this.table.visible = !v.mirror;
       if (v.orbit !== undefined) {
         cam = this.orbitCam;
@@ -531,6 +531,10 @@ export class Scene3D {
         const side = v.player === 0 ? 1 : -1;
         const c = v.center || [0, 1.0, side * (HL + 0.65)];
         this.scene.scale.x = -1;
+        // 거울 카메라가 상대 쪽 끝에 있어서 상대 라켓·몸이 화면을 가림 → 이 칸에서만 숨김
+        const o = 1 - v.player;
+        hid = [this.avatars[o].group, this.paddles[o], ...this.twins[o]].filter((m) => m.visible);
+        for (const m of hid) m.visible = false;
         this.scene.updateMatrixWorld(true);
         cam.position.set(-c[0], 1.3, c[2] - side * 3.6);
         cam.lookAt(-c[0], 0.95, c[2]);
@@ -594,6 +598,7 @@ export class Scene3D {
       if (v.fog && fog) { fog.near = 9; fog.far = 26; }
       if (this.scene.scale.x !== 1) { this.scene.scale.x = 1; this.scene.updateMatrixWorld(true); }
       if (v.fp) this.avatars[v.player].parts.head.visible = true;
+      if (hid) for (const m of hid) m.visible = true;
     }
   }
 }

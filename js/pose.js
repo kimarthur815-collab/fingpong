@@ -150,24 +150,8 @@ export class PoseTracker {
   }
 }
 
-// 사람 배정: 카메라는 거울이 아니므로 화면 오른쪽(x 큼)에 찍힌 사람이 실제로는 왼쪽에 선 사람 → 1P
-export function assign(poses, nPlayers, prev) {
-  const out = new Array(nPlayers).fill(null);
-  if (nPlayers === 1) {
-    if (!poses.length) return out;
-    // 가운데에 가장 가까운 사람
-    out[0] = poses.slice().sort((a, b) => Math.abs(a.cx - 0.5) - Math.abs(b.cx - 0.5))[0];
-    return out;
-  }
-  if (poses.length >= 2) {
-    const s = poses.slice().sort((a, b) => b.cx - a.cx);
-    out[0] = s[0];
-    out[1] = s[s.length - 1];
-  } else if (poses.length === 1) {
-    out[poses[0].cx >= 0.5 ? 0 : 1] = poses[0];
-  }
-  return out;
-}
+import { assign } from './assign.js';
+export { assign };
 
 // 확인 화면용: 카메라 영상 + 뼈대 그리기 (거울처럼 좌우 반전해서 보여줌)
 const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [27, 31], [28, 32], [15, 19], [16, 20]];
@@ -188,7 +172,7 @@ export function drawPreview(ctx, tracker, colors, lanes) {
   }
   const r = tracker.result;
   if (r) {
-    const asg = assign(r.poses, lanes);
+    const asg = tracker.lastAsg && tracker.lastAsg.length === lanes ? tracker.lastAsg : assign(r.poses, lanes);
     asg.forEach((p, k) => {
       if (!p) return;
       ctx.strokeStyle = colors[k];

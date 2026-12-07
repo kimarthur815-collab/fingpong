@@ -109,6 +109,8 @@ h3 { margin: 0 0 4px; font-size: 18px; font-weight: 800; }
 .prep-cols.two .pcard { align-self: stretch; width: auto; }
 .prep-cols.two .qr img { width: 120px; height: 120px; }
 #prep.two .cam-box { left: 50%; right: auto; transform: translateX(-50%); width: 260px; }
+#prep.two .prep-top { right: calc(50% + 140px); } /* 가운데 카메라 칸과 안 겹치게 */
+#prep.two .prep-top .muted { font-size: 14px; }
 .pcard-h { display: flex; align-items: baseline; gap: 10px; padding: 16px 0 10px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
 .pcard-h b { font: 900 34px/1 var(--num); }
 .dot { display: none; }
@@ -177,6 +179,12 @@ h3 { margin: 0 0 4px; font-size: 18px; font-weight: 800; }
 .judge.out { opacity: 0; transition: opacity 0.25s ease-in; }
 @keyframes wipe { from { transform: skewX(-14deg) scaleX(0); transform-origin: left; } to { transform: skewX(-14deg) scaleX(1); } }
 @keyframes punch { from { transform: scale(1.18); } to { transform: scale(1); } }
+/* 두 명: 가운데 점수판 아래로 내리고 조금 작게, 콤보는 판정 밑에 (옆으로 빼면 점수판·능력 목록과 겹침) */
+#hud.two .judge { top: 122px; }
+#hud.two .judge .jw { font-size: clamp(40px, 5.2vw, 76px); padding: 4px 26px 0; }
+#hud.two .judge .combo { position: static; margin: 6px 0 0; display: flex; gap: 6px; align-items: baseline; }
+#hud.two .judge .combo b { display: inline; font-size: clamp(26px, 3vw, 40px); }
+body.cinema #hud.two .judge { top: calc(11vh + 10px); }
 @media (prefers-reduced-motion: reduce) { .judge.go .jw, .judge.go .jw::before { animation: none; } .judge.out { transition: none; } }
 
 /* ---------- 연출 층 ---------- */
@@ -303,6 +311,8 @@ body.cinema .abfx { top: calc(11vh + 10px + clamp(70px, 10vw, 130px)); }
   .view-row { margin-top: 5px; padding-top: 4px; }
   .seg { font-size: 13px; padding: 3px 2px; margin-right: 10px; }
   .cam-box { width: 140px; top: 6px; right: max(6px, env(safe-area-inset-right)); }
+  #prep.two .cam-box { width: 150px; top: 4px; }
+  #prep.two .prep-top { right: calc(50% + 84px); }
   #camMsg { font-size: 10px; padding: 3px 6px; }
   .prep-cols.two .qr img { width: 80px; height: 80px; }
   .score { top: 6px; left: max(8px, env(safe-area-inset-left)); min-width: 170px; }
@@ -318,6 +328,9 @@ body.cinema .abfx { top: calc(11vh + 10px + clamp(70px, 10vw, 130px)); }
   .judge { top: 2%; }
   .judge .jw { font-size: 44px; padding: 4px 22px 0; }
   .judge .combo b { font-size: 34px; }
+  #hud.two .judge { top: 82px; }
+  #hud.two .judge .jw { font-size: 34px; padding: 3px 18px 0; }
+  #hud.two .judge .combo b { font-size: 24px; }
 }
 
 /* ---------- 세로 화면 (폰을 세워서 화면으로 쓸 때) ---------- */
