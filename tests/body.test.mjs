@@ -287,6 +287,14 @@ function accRun({ dur, accAt, wAt, cam = true }) {
   h.calibrate({ q: eulerToQuat(0, 45, 0) }, true);
   const n0 = quat.rotate(pose(0, 45, 0), [0, 0, 1]);
   check('기울여 쥔 영점 → 준비 자세 (라켓 머리가 앞으로 45°, 면은 앞·아래)', Math.abs(n0[1] + Math.SQRT1_2) < 0.02 && Math.abs(n0[2] + Math.SQRT1_2) < 0.02, `면 ${n0.map(f)}`);
+  // 백핸드: 팔뚝을 180° 돌리면(폰 긴 축) 검은 면이 포핸드와 똑같이 45° 덮임, 젖히면 포핸드처럼 열림
+  const qc = eulerToQuat(0, 45, 0);
+  const setQ = (q) => { link.sample = { t: (ms += 16), q, w: [0, 0, 0], recv: ms }; h.updatePhone(ms, link, net); return h.qNow; };
+  const nB = v3.mul(quat.rotate(setQ(quat.mul(qc, quat.fromAxisAngle([0, 1, 0], Math.PI))), [0, 0, 1]), -1);
+  check('백핸드(팔뚝 180°): 검은 면도 준비 자세 (45° 덮임)', Math.abs(nB[1] + Math.SQRT1_2) < 0.02 && Math.abs(nB[2] + Math.SQRT1_2) < 0.02, `검은 면 ${nB.map(f)}`);
+  const nF30 = quat.rotate(setQ(quat.mul(qc, quat.fromAxisAngle([1, 0, 0], Math.PI / 6))), [0, 0, 1]);
+  const nB30 = v3.mul(quat.rotate(setQ(quat.mul(quat.mul(qc, quat.fromAxisAngle([0, 1, 0], Math.PI)), quat.fromAxisAngle([1, 0, 0], -Math.PI / 6))), [0, 0, 1]), -1);
+  check('백핸드도 포핸드처럼 젖히면 같은 만큼 열림', Math.abs(nF30[1] - nB30[1]) < 0.02, `포핸드 ${f(nF30[1])}, 백핸드 ${f(nB30[1])}`);
   const nUp = quat.rotate(pose(0, 90, 0), [0, 0, 1]);
   check('폰을 세우면 라켓 면도 거의 상대 쪽', nUp[2] < -0.95, `면 ${nUp.map(f)}`);
   const n1 = quat.rotate(pose(0, 15, 0), [0, 0, 1]);

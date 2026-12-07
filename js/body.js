@@ -45,6 +45,7 @@ export const TUNE = {
   bodyPosTau: 0.06, // 폰으로 앞당긴 몸 위치를 카메라 값 쪽으로 당기는 시간(초) — 짧을수록 카메라를 더 믿음(더 떨림)
   bodyCamTau: 0.4, // 카메라 두 장 사이 이동과 비교해 폰 몸 속도를 바로잡는 시간(초)
   swingOn: [3, 8], // 폰 회전(rad/s)이 이 범위로 빨라질수록 '휘두르는 중'(공 쪽 보정을 크게)
+  bhBand: (20 * Math.PI) / 180, // 포핸드·백핸드 기준 사이를 부드럽게 넘어가는 폭
   readyTilt: (45 * Math.PI) / 180, // 영점 자세 = 라켓 머리가 상대 쪽으로 이만큼 기운 준비 자세
   vis: 0.3, // 이보다 확실하면 관절이 보인다고 봄 (낮을수록 후함)
   leadFrames: 1.5, // 앞당겨 예측: 화면에 실제로 보이기까지 걸리는 프레임 수만큼 폰 회전을 미리 계산
@@ -216,6 +217,7 @@ export class HumanPlayer {
     const qh = this._handQ(sample.q);
     this.qOff = full ? quat.mul(quat.conj(qh), this.qZero) : [0, 0, 0, 1];
     this.qRef = full ? this.qZero : this.qUp; // 임시 영점(첫 샘플)은 폰 방향 그대로, 세운 자세 기준
+    this.qRefB = full ? quat.mul(quat.fromAxisAngle(quat.rotate(this.qZero, [0, 1, 0]), Math.PI), this.qZero) : null; // 백핸드 준비 자세
     this.qHandCal = qh;
     this.psi = 0;
     this.An = null; // 카메라 없을 땐 지금 손 자세가 영점 손 위치
@@ -224,9 +226,22 @@ export class HumanPlayer {
   // 손(=폰) 방향: 폰 뒷면 = 손바닥(포핸드 면), 폰 위쪽 = 라켓 머리 쪽
   _handQ(q) { return quat.mul(quat.mul(this.qM, q), [0, 1, 0, 0]); }
   // 라켓 방향: 영점 보정 뒤, 영점(준비) 자세 기준으로 좌우·앞뒤 기울기를 키움 (세로축 회전은 그대로)
+  // 포핸드 준비 자세(qRef)와 백핸드 준비 자세(qRefB: 머리 축으로 180° = 팔뚝을 돌린 자세) 중 가까운 쪽을 기준으로 기울기를 키움
+  // (준비 자세는 머리가 앞으로 기울어 있어서, 포핸드 기준 하나로만 키우면 백핸드 면이 크게 비뚤어짐)
   _racketQ(qh) {
     const q0 = quat.mul(qh, this.qOff);
-    const Dq = quat.mul(q0, quat.conj(this.qRef));
+    const RA = this._ampAbout(q0, this.qRef);
+    if (!this.qRefB) return RA;
+    const ang = (a, b) => 2 * Math.acos(Math.min(1, Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3])));
+    const band = TUNE.bhBand;
+    const u = clamp((ang(q0, this.qRef) - ang(q0, this.qRefB)) / (2 * band) + 0.5, 0, 1);
+    const wB = u * u * (3 - 2 * u); // 두 기준 사이에선 부드럽게 넘어감
+    if (wB <= 0) return RA;
+    const RB = this._ampAbout(q0, this.qRefB);
+    return wB >= 1 ? RB : quat.slerp(RA, RB, wB);
+  }
+  _ampAbout(q0, ref) {
+    const Dq = quat.mul(q0, quat.conj(ref));
     const tl = Math.hypot(Dq[1], Dq[3]);
     if (tl < 1e-6) return q0;
     const tw = [0, Dq[1] / tl, 0, Dq[3] / tl];
@@ -239,7 +254,7 @@ export class HumanPlayer {
     const roll = v3.dot(ax, this.facing);
     const g = TUNE.tiltPitch + (TUNE.tiltRoll - TUNE.tiltPitch) * roll * roll;
     const th2 = Math.PI * (1 - Math.pow(Math.max(0, 1 - th / Math.PI), g));
-    return quat.mul(quat.mul(tw, quat.fromAxisAngle(ax, th2)), this.qRef);
+    return quat.mul(quat.mul(tw, quat.fromAxisAngle(ax, th2)), ref);
   }
   _phoneToGame(q) { return this._racketQ(this._handQ(q)); }
   updatePhone(now, link, net) {
