@@ -6,7 +6,7 @@
 //    → 내 쪽으로 오는 공은 내 화면에서 지연 없이 칠 수 있다.
 //  - 판정은 "다음에 쳐야 할 사람"의 화면이 한다(토스 중엔 서버). 판정 결과만 보내서 점수를 맞춘다.
 import { World, makePaddle, setPaddlePose, teleportPaddle, predict, v3, quat, TABLE, PADDLE } from './physics.js';
-import { ABIL, SLOW_SCALE, PICK_TIME, CPU_USE, applyAttack, decoys, wallReturn, draw3 } from './ability.js';
+import { ABIL, SLOW_SCALE, PICK_TIME, CPU_USE, applyAttack, decoys, wallReturn, draw3, mirrorShot, HITCH_HOLD, KICK_DEG, KNUCKLE, METEOR, BANZAI, TWIN_OFF, REWIND_SEC } from './ability.js';
 import { EASY, shotSpeed, shotTarget, returnShot, serveShot } from './easy.js';
 import { Match, SIDE } from './rules.js';
 import { shapeShot, comboOk, JUDGE } from './judge.js';
@@ -63,10 +63,13 @@ export class Game {
     this.lastBallHand = null;
     this.timeScale = 1; // 능력 '시간 느리게'
     this.fx = null; // 공격 능력 그리기용 {kind, by, t0, decoys, ghost}
+    this.lastGrade = [null, null]; // 마지막 타구 판정 (만세 필살기)
+    this.snaps = []; // 되감기용: 이번 랠리의 공·규칙 상태 기록
     // 능력 탁구 상태
     this.ab = ability ? {
       owned: [[], []], armed: [null, null],
       giant: [false, false], shrink: [false, false], wall: [false, false],
+      fog: [false, false], body: [false, false], twins: [false, false], focusN: [0, 0], charged: [false, false], chargeT: [0, 0],
       slowOn: false, slowBy: -1, last3: [], pick: null, remotePick: null, ver: 0,
     } : null;
   }
@@ -174,8 +177,10 @@ export class Game {
     if (m.phase === 'hold') this._serveHold(dt);
     this._magnet(dt);
     this._reach(dt);
-    const wallEv = this._wall(dt) || this._easy();
-    const events = W.step(dt);
+    if (this.ab) this._banzaiStep(dtReal);
+    const wallEv = this._wall(dt) || this._bodyBlock(dt) || this._easy();
+    const hold = this.ab ? this._fxStep(dt) : false; // 멈칫 공: 공중에서 멈춘 동안은 물리를 안 돌림
+    const events = hold ? [] : W.step(dt);
     if (wallEv) events.unshift(wallEv);
     this._sounds(events);
     let res = null;
@@ -195,14 +200,18 @@ export class Game {
         else m.noteHit(who);
         if (r && (r.point !== undefined || r.let)) res = r;
         else this._afterHit(who);
-      } else if (this.iJudge()) {
-        const r = m.onEvent(e);
-        if (r && (r.point !== undefined || r.let)) res = r;
+      } else {
+        if (this.ab && e.type === 'table' && e.top) this._fxBounce(e);
+        if (this.iJudge()) {
+          const r = m.onEvent(e);
+          if (r && (r.point !== undefined || r.let)) res = r;
+        }
       }
       if (res) break;
     }
-    if (!res && this.iJudge()) res = m.tick(dt, W.ball);
+    if (!res && this.iJudge() && !hold) res = m.tick(dt, W.ball);
     if (res) this._result(res);
+    else if (this.ab && W.live && (m.phase === 'serve' || m.phase === 'rally')) this._snap(now);
   }
   // 도움: 내 코트에 바운드한 뒤 라켓 근처(magnet 거리 안)로 지나갈 공을 라켓 가운데 쪽으로 살짝 휘게 함
   _magnet(dt) {
@@ -316,10 +325,12 @@ export class Game {
     if (!h || !h.swingT) return null;
     // 맞은 순간을 실제 시각으로 (게임 속 시간은 도움 설정으로 느릴 수 있음) + 화면에 보이기까지의 지연
     const tHit = (now + ((e.t - W.t) * 1000) / this.effSpeed) / 1000 + (h.lead || 0);
-    const j = h.swingT.judge(tHit);
+    const jk = this._judgeScale(who);
+    const j = h.swingT.judge(tHit, jk);
     if (!j.final) {
       // 늦게 휘두르는 중일 수 있음: 공은 그대로 보내고, 폰 값이 오면 판정해서 그때 공을 바꿈
-      (this.pendJ ||= []).push({ who, tHit, hits: this.rallyHits + 1, isServe, tEnd: tHit + JUDGE.lateWait + 0.12 });
+      (this.pendJ ||= []).push({ who, tHit, k: jk, hits: this.rallyHits + 1, isServe, tEnd: tHit + JUDGE.lateWait + 0.12 });
+      this.lastGrade[who] = 'pending';
       return 'pending';
     }
     this._noteJudge(who, j);
@@ -356,7 +367,7 @@ export class Game {
     const W = this.world, m = this.match;
     this.pendJ = this.pendJ.filter((pj) => {
       const h = this.humans[pj.who];
-      const j = h.swingT.judge(pj.tHit);
+      const j = h.swingT.judge(pj.tHit, pj.k || 1);
       if (!j.final && now / 1000 < pj.tEnd) return true;
       this._noteJudge(pj.who, j);
       if (!j.noSwing && this.state === 'play' && W.live && this.rallyHits === pj.hits && m.lastHitter === pj.who && !m.bounced) { // 안 휘두른 공(막기)은 이미 약하니 그대로
@@ -368,7 +379,14 @@ export class Game {
       return false;
     });
   }
+  // 판정 폭 배율: 내가 '집중' 중이면 2배, 상대가 '판정 조이기'를 켰으면 0.43배
+  _judgeScale(who) {
+    const ab = this.ab;
+    if (!ab) return 1;
+    return (ab.armed[who] === 'focus' ? 2 : 1) * (ab.armed[1 - who] === 'squeeze' ? 15 / 35 : 1);
+  }
   _noteJudge(who, j) {
+    this.lastGrade[who] = j.grade;
     this.combo ||= [0, 0];
     this.combo[who] = comboOk(j.grade) ? this.combo[who] + 1 : 0;
     this.onEvent({ type: 'judge', who, grade: j.grade, dt: j.dt, noSwing: j.noSwing, combo: this.combo[who] });
@@ -390,6 +408,8 @@ export class Game {
     }
   }
   _result(res, fromRemote = false) {
+    if (!fromRemote && !res.let && this.ab && this._tryRewind(res)) return;
+    this.snaps = [];
     if (res.let) this._say('렛 — 서브 다시', 1.5);
     else {
       const who = res.point === 0 ? '1P' : this.kind[1] === 'cpu' ? 'CPU' : '2P';
@@ -470,6 +490,13 @@ export class Game {
       this._catchUp(d.T, d.p, d.v, [0, 0, 0], now);
       this.match.toss();
       this._say('', 0);
+    } else if (d.type === 'rw') {
+      // 상대(판정하는 쪽)가 되감기를 함
+      if (this.state !== 'play' || !this.ab) return;
+      this._applyRewind(d.sn);
+      if (this.ab.armed[d.who] === 'rewind') this._consume(d.who);
+      this.onEvent({ type: 'fx', id: 'rewind', who: d.who });
+      this._say('되감기! 1.5초 전으로', 1.2);
     } else if (d.type === 'adj') {
       // 상대 타구가 늦은 판정으로 바뀜: 공 상태만 맞춤 (타구로 세지 않음)
       if (this.state !== 'play') return;
@@ -564,15 +591,20 @@ export class Game {
       let tgt = [0, 0, 0];
       const mine = W.live && (((m.phase === 'rally' || m.phase === 'serve') && m.toHit === i && m.bounced) || (m.phase === 'toss' && m.server === i && b.v[1] < 0.5));
       if (mine) {
-        const pad = v3.sub(h.paddle.p, h.reachOff || [0, 0, 0]); // 보정 전 라켓 위치
-        const rel = v3.sub(b.p, pad);
+        const pad0 = v3.sub(h.paddle.p, h.reachOff || [0, 0, 0]); // 보정 전 라켓 위치
         const sp2 = v3.dot(b.v, b.v);
-        const t = sp2 > 0.01 ? -v3.dot(rel, b.v) / sp2 : 0;
-        if (t >= 0 && t < 0.35) {
+        // 분신술: 좌우 70cm 분신 라켓 중 공이 더 가까이 지나가는 쪽에서 침 (진짜 라켓이 그 자리로 감)
+        const offs = this.ab && this.ab.twins[i] ? [[0, 0, 0], v3.mul(h.right || [1, 0, 0], TWIN_OFF), v3.mul(h.right || [1, 0, 0], -TWIN_OFF)] : [[0, 0, 0]];
+        let best = null;
+        for (const o of offs) {
+          const rel = v3.sub(b.p, v3.add(pad0, o));
+          const t = sp2 > 0.01 ? -v3.dot(rel, b.v) / sp2 : 0;
+          if (t < 0 || t >= 0.35) continue;
           const miss = v3.add(rel, v3.mul(b.v, t));
           const d = v3.len(miss);
-          if (d < R + 0.15) tgt = v3.mul(miss, Math.min(1, R / Math.max(d, 1e-4)) * clamp((0.35 - t) / 0.2, 0, 1)); // 0.15초 전부터 다 옮김
+          if (!best || d < best.d) best = { o, t, miss, d };
         }
+        if (best && best.d < R + 0.15) tgt = v3.add(best.o, v3.mul(best.miss, Math.min(1, R / Math.max(best.d, 1e-4)) * clamp((0.35 - best.t) / 0.2, 0, 1))); // 0.15초 전부터 다 옮김
       }
       const k = 1 - Math.exp(-dt / 0.03);
       h.reachOff = v3.add(h.reachOff || [0, 0, 0], v3.mul(v3.sub(tgt, h.reachOff || [0, 0, 0]), k));
@@ -617,8 +649,9 @@ export class Game {
     const rel = v3.sub(b.p, pad), sp2 = v3.dot(b.v, b.v);
     const tCpa = sp2 > 0.01 ? Math.max(0, Math.min(0.3, -v3.dot(rel, b.v) / sp2)) : 0;
     const tHit = (this.now + (tCpa * 1000) / this.effSpeed) / 1000 + (h.lead || 0);
-    let j = h.swingT ? h.swingT.judge(tHit) : { grade: 'GREAT', dt: 0, final: true };
-    if (!j.final) { (this.pendJ ||= []).push({ who: i, tHit, hits: this.rallyHits + 1, isServe: false, tEnd: tHit + JUDGE.lateWait + 0.12 }); j = { grade: 'GREAT' }; } else this._noteJudge(i, j);
+    const jk = this._judgeScale(i);
+    let j = h.swingT ? h.swingT.judge(tHit, jk) : { grade: 'GREAT', dt: 0, final: true };
+    if (!j.final) { (this.pendJ ||= []).push({ who: i, tHit, k: jk, hits: this.rallyHits + 1, isServe: false, tEnd: tHit + JUDGE.lateWait + 0.12 }); this.lastGrade[i] = 'pending'; j = { grade: 'GREAT' }; } else this._noteJudge(i, j);
     if (j.grade === 'MISS') return null; // 헛스윙: 공이 그냥 지나감
     const tl = h.tilt();
     const tgt = shotTarget(side, h.right, tl.lat, tl.fwd);
@@ -689,16 +722,33 @@ export class Game {
     });
   }
   padScale(i) { const ab = this.ab; return !ab ? 1 : ab.giant[i] ? 2 : ab.shrink[i] ? 0.6 : 1; }
+  // CPU 정확도: 라켓 작게 2.5배·판정 조이기 2배·안개 1.6배 더 빗맞고, 분신술·집중은 0.6배
   _cpuLevel(i) {
-    const L = this.cpu.level;
-    if (!this.ab || !this.ab.shrink[i]) return L;
-    return { ...L, angleNoise: L.angleNoise * 2.5, timeNoise: L.timeNoise * 2.5 + 0.006, speedNoise: L.speedNoise * 2 }; // 작아진 라켓 = 빗맞기 쉬움
+    const L = this.cpu.level, ab = this.ab;
+    if (!ab) return L;
+    let k = 1;
+    if (ab.shrink[i]) k *= 2.5;
+    if (ab.armed[1 - i] === 'squeeze') k *= 2;
+    if (ab.fog[1 - i]) k *= 1.6;
+    if (ab.twins[i] || ab.armed[i] === 'focus') k *= 0.6;
+    if (k === 1) return L;
+    return { ...L, angleNoise: L.angleNoise * k, timeNoise: L.timeNoise * k + (k > 1 ? 0.006 : 0), speedNoise: L.speedNoise * Math.sqrt(k) };
   }
   _defSet(i, id, on) {
     const ab = this.ab;
     if (id === 'giant') ab.giant[i] = on;
     else if (id === 'shrink') ab.shrink[1 - i] = on;
     else if (id === 'wall') ab.wall[i] = on;
+    else if (id === 'fog') ab.fog[i] = on;
+    else if (id === 'body') ab.body[i] = on;
+    else if (id === 'twins') ab.twins[i] = on;
+    else if (id === 'focus') ab.focusN[i] = on ? 3 : 0;
+    else if (id === 'banzai') {
+      // 카메라가 없거나(간편·카메라 없이) CPU·원격이면 켜자마자 충전
+      const h = this.humans[i];
+      ab.charged[i] = on && !(this.kind[i] === 'human' && h && !h.noCam);
+      ab.chargeT[i] = 0;
+    }
   }
   // 폰에서 누름: 켜기/끄기 (이미 발동한 것은 못 끔)
   abArm(i, id) {
@@ -734,25 +784,44 @@ export class Game {
     this.fx = null;
     if (ab.slowOn && ab.slowBy === who) this._endSlow(); // 느려진 공을 받아 침
     if (ab.armed[other] === 'slow') { ab.slowOn = true; ab.slowBy = other; this.timeScale = SLOW_SCALE; this._consume(other); this.onEvent({ type: 'fx', id: 'slow', who: other }); }
-    if (ab.armed[who] === 'giant') this._consume(who);
-    if (ab.armed[other] === 'shrink') this._consume(other);
+    if (ab.armed[who] === 'giant' || ab.armed[who] === 'twins') this._consume(who);
+    if (ab.armed[other] === 'shrink' || ab.armed[other] === 'squeeze') this._consume(other); // 판정 조이기: 판정은 이미 했음
+    if (ab.armed[who] === 'focus' && !e.wall && --ab.focusN[who] <= 0) this._consume(who);
+    const setBall = (v, w) => {
+      W.ball.v = v; W.ball.w = w;
+      e.p = W.ball.p.slice(); e.vout = v.slice(); e.wout = w.slice(); e.t = W.t;
+    };
     let fx = remoteFx;
-    if (e.wall) fx = 'wall';
+    if (e.wall) fx = e.body ? 'body' : 'wall';
+    // 거울 라켓 (상대가 켬): 내 타구의 좌우를 반대로
+    if (ab.armed[other] === 'mirror' && !e.wall && !isServe) {
+      if (!isRemote) {
+        const v = mirrorShot({ p: W.ball.p, v: W.ball.v, w: W.ball.w }, SIDE[who]);
+        if (v) setBall(v, W.ball.w.slice());
+        this.onEvent({ type: 'fx', id: 'mirror', who: other, p: e.p });
+      }
+      this._consume(other);
+    }
     const id = ab.armed[who];
-    if (!isRemote && !e.wall && id && ABIL[id].kind === 'atk' && !isServe) {
-      if (id === 'fire' || id === 'curve') {
+    const banzaiWait = id === 'banzai' && !ab.charged[who]; // 아직 충전 안 됨: 그대로 둠
+    if (!isRemote && !e.wall && id && ABIL[id].kind === 'atk' && !isServe && !banzaiWait) {
+      if (['fire', 'curve', 'knuckle', 'meteor'].includes(id)) {
         const nb = applyAttack(id, { p: W.ball.p, v: W.ball.v, w: W.ball.w }, SIDE[who]);
-        W.ball.v = nb.v; W.ball.w = nb.w;
-        e.p = W.ball.p.slice(); e.vout = nb.v.slice(); e.wout = nb.w.slice(); e.t = W.t;
+        setBall(nb.v, nb.w);
+      } else if (id === 'banzai') {
+        const g = this.lastGrade[who];
+        const gain = this.kind[who] === 'human' && g && g !== 'pending' ? BANZAI[g] : BANZAI.GREAT; // GOOD 이하면 그대로
+        if (gain) { const nb = applyAttack('banzai', { p: W.ball.p, v: W.ball.v, w: W.ball.w }, SIDE[who], { gain }); setBall(nb.v, nb.w); }
       }
       fx = id;
       this._consume(who);
     } else if (remoteFx && ab.armed[who] === remoteFx) this._consume(who);
     if (fx === 'wall' && ab.wall[who]) this._consume(who);
+    if (fx === 'body' && ab.body[who]) this._consume(who);
     e.fx = fx;
-    if (fx && fx !== 'wall') {
+    if (fx && fx !== 'wall' && fx !== 'body') {
       const b = { p: e.p, v: e.vout, w: e.wout };
-      this.fx = { kind: fx, by: who, t0: W.t, decoys: fx === 'clone' ? decoys(b) : null, ghost: fx === 'ghost' };
+      this.fx = { kind: fx, by: who, t0: W.t, decoys: fx === 'clone' ? decoys(b) : null, ghost: fx === 'ghost', kick: e.p[0] >= 0 ? 1 : -1 };
     }
     if (fx) this.onEvent({ type: 'fx', id: fx, who, p: e.p });
   }
@@ -771,11 +840,131 @@ export class Game {
     W.setBall(p, v, [0, 0, 0]);
     return { type: 'paddle', id: 'p' + i, t: W.t, p, n: [0, 0, -side], vin, win, vout: v.slice(), wout: [0, 0, 0], vpaddle: [0, 0, 0], wall: true };
   }
+  // 만세 필살기: 켠 뒤 두 손목이 머리보다 높게 0.25초 있으면 충전
+  _banzaiStep(dtReal) {
+    const ab = this.ab;
+    for (const i of [0, 1]) {
+      if (ab.armed[i] !== 'banzai' || ab.charged[i] || this.kind[i] !== 'human') continue;
+      const J = this.humans[i] && this.humans[i].joints;
+      const up = J && J.head && J.lWr && J.rWr && J.lWr[1] > J.head[1] + 0.03 && J.rWr[1] > J.head[1] + 0.03;
+      ab.chargeT[i] = up ? ab.chargeT[i] + dtReal : 0;
+      if (ab.chargeT[i] >= BANZAI.hold) { ab.charged[i] = true; ab.ver++; this.onEvent({ type: 'fx', id: 'charge', who: i }); }
+    }
+  }
+  // 몸으로 받기: 내 코트에 튄 공이 내 머리·몸통·팔에 닿으면 상대 코트 가운데로 튕겨 넘김 (내 타구로 침)
+  _bodyBlock(dt) {
+    const ab = this.ab, m = this.match, W = this.world, b = W.ball;
+    if (!ab || !W.live || !(m.phase === 'rally' || m.phase === 'serve') || !m.bounced) return null;
+    const i = m.toHit;
+    if (i < 0 || !ab.body[i] || this.kind[i] !== 'human') return null;
+    const J = this.humans[i].joints, side = SIDE[i];
+    if (!J || !J.head || b.v[2] * side <= 0) return null;
+    const p0 = b.p, p1 = v3.add(b.p, v3.mul(b.v, dt));
+    const parts = [
+      [J.head, J.head, 0.12], [J.shMid, v3.lerp(J.shMid, J.hip, 0.6), 0.17],
+      [J.lSh, J.lEl, 0.06], [J.rSh, J.rEl, 0.06], [J.lEl, J.lWr, 0.05],
+    ];
+    // 공이 이번 프레임에 지나는 선분과 몸 부위(캡슐) 사이 가장 가까운 거리
+    const segDist = (a0, a1, c0, c1) => {
+      let best = Infinity, at = null;
+      for (let k = 0; k <= 8; k++) {
+        const q = v3.lerp(a0, a1, k / 8), d = v3.sub(c1, c0), L2 = v3.dot(d, d);
+        const u = L2 > 1e-9 ? clamp(v3.dot(v3.sub(q, c0), d) / L2, 0, 1) : 0;
+        const dist = v3.len(v3.sub(q, v3.add(c0, v3.mul(d, u))));
+        if (dist < best) { best = dist; at = q; }
+      }
+      return { d: best, at };
+    };
+    for (const [c0, c1, r] of parts) {
+      if (!c0 || !c1) continue;
+      const hit = segDist(p0, p1, c0, c1);
+      if (hit.d > r + 0.02) continue;
+      const vin = b.v.slice(), win = b.w.slice();
+      const v = wallReturn(hit.at, side);
+      W.setBall(hit.at, v, [0, 0, 0]);
+      return { type: 'paddle', id: 'p' + i, t: W.t, p: hit.at.slice(), n: [0, 0, -side], vin, win, vout: v.slice(), wout: [0, 0, 0], vpaddle: [0, 0, 0], wall: true, body: true };
+    }
+    return null;
+  }
+  // 날아가는 동안 효과: 멈칫(네트 넘으면 멈춤), 나비(좌우 흔들림), 메테오(내려올 때 중력 더함). 멈춘 동안 true
+  _fxStep(dt) {
+    const fx = this.fx, W = this.world, b = W.ball;
+    if (!fx || !W.live || fx.done) return false;
+    const opp = -SIDE[fx.by];
+    if (fx.kind === 'hitch') {
+      if (fx.hold > 0) {
+        fx.hold -= dt;
+        if (fx.hold <= 0) { fx.done = true; this._afterHit(fx.by); } // CPU는 다시 계획
+        return true;
+      }
+      if (b.p[2] * opp > 0.05) { fx.hold = HITCH_HOLD; this.onEvent({ type: 'fx', id: 'hitchStop', who: fx.by, p: b.p.slice() }); return true; }
+    } else if (fx.kind === 'knuckle') {
+      const off = KNUCKLE.amp * Math.sin(2 * Math.PI * KNUCKLE.hz * (W.t - fx.t0));
+      b.p[0] += off - (fx.off || 0);
+      fx.off = off;
+    } else if (fx.kind === 'meteor') {
+      if (b.v[1] < 0 && b.p[2] * opp > 0) b.v[1] -= METEOR.extraG * 9.81 * dt;
+    }
+    return false;
+  }
+  // 상대 코트에 튈 때: 꺾이는 바운드는 옆으로 꺾고, 효과는 끝 (CPU는 다시 계획)
+  _fxBounce(e) {
+    const fx = this.fx, W = this.world;
+    if (!fx || fx.done || e.side !== -SIDE[fx.by] || !['kick', 'knuckle', 'meteor'].includes(fx.kind)) return;
+    fx.done = true;
+    if (fx.kind === 'kick') {
+      // 옆으로 꺾이게: 수평 속도를 같은 크기로 돌림 (x 쪽으로 fx.kick 방향)
+      const v = W.ball.v, hs = Math.hypot(v[0], v[2]), ang = Math.atan2(v[0], v[2]) + fx.kick * Math.sign(v[2] || 1) * (KICK_DEG * Math.PI) / 180;
+      W.ball.v = [hs * Math.sin(ang), v[1], hs * Math.cos(ang)];
+      this.onEvent({ type: 'fx', id: 'kickTurn', who: fx.by, p: W.ball.p.slice() });
+    }
+    this._afterHit(fx.by);
+  }
+  // 되감기용 기록 (이번 랠리, 2.5초)
+  _snap(now) {
+    const W = this.world, m = this.match;
+    const fx = this.fx ? { ...this.fx, age: W.t - this.fx.t0 } : null;
+    this.snaps.push({ now, ball: { p: W.ball.p.slice(), v: W.ball.v.slice(), w: W.ball.w.slice() }, m: this._matchState(), rallyHits: this.rallyHits, fx });
+    while (this.snaps.length > 2 && this.snaps[0].now < now - 2500) this.snaps.shift();
+  }
+  _matchState() {
+    const m = this.match, o = {};
+    for (const k of ['phase', 'lastHitter', 'toHit', 'bounced', 'serveBounces', 'netTouch', 'idle', 'server', 'gameWinner', 'winner']) o[k] = m[k];
+    o.score = m.score.slice(); o.games = m.games.slice();
+    return o;
+  }
+  // 점수를 잃은 사람이 되감기를 켜 뒀으면 1.5초 전으로
+  _tryRewind(res) {
+    const ab = this.ab, loser = 1 - res.point;
+    if (ab.armed[loser] !== 'rewind' || !this.snaps.length || this.kind[loser] === 'remote' && !this.iJudge()) return false;
+    const tWant = this.now - REWIND_SEC * 1000;
+    let sn = this.snaps[0];
+    for (const x of this.snaps) if (x.now <= tWant) sn = x;
+    this._applyRewind(sn);
+    this._consume(loser);
+    this.onEvent({ type: 'fx', id: 'rewind', who: loser });
+    this._say('되감기! 1.5초 전으로', 1.2);
+    if (this.online && this.net.remote) this.net.remote.send('rw', { sn, who: loser });
+    return true;
+  }
+  _applyRewind(sn) {
+    const W = this.world, m = this.match;
+    Object.assign(m, sn.m, { score: sn.m.score.slice(), games: sn.m.games.slice() });
+    W.setBall(sn.ball.p, sn.ball.v, sn.ball.w);
+    W.live = true;
+    this.rallyHits = sn.rallyHits;
+    this.fx = sn.fx ? { ...sn.fx, t0: W.t - sn.fx.age } : null;
+    this.pendJ = [];
+    this.snaps = this.snaps.filter((x) => x.now <= sn.now);
+    for (const pd of this.pads) pd.cooldown = 0;
+    this.planToken++;
+    if (m.lastHitter >= 0) this._afterHit(m.lastHitter); // CPU는 되감긴 공으로 다시 계획
+  }
   _abEndRally() {
     const ab = this.ab;
     this._endSlow();
     this.fx = null;
-    for (const i of [0, 1]) if (['giant', 'shrink', 'wall'].includes(ab.armed[i])) this._consume(i);
+    for (const i of [0, 1]) if (['giant', 'shrink', 'wall', 'fog', 'body', 'twins'].includes(ab.armed[i])) this._consume(i);
   }
   _abPoint(winner) {
     const ab = this.ab;

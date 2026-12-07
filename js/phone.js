@@ -3,6 +3,7 @@ import { PhoneNet } from './net.js';
 import { autoFullscreen } from './device.js';
 import { Sfx } from './sfx.js';
 import { quat } from './physics.js';
+import { icon } from './icons.js';
 
 const sfx = new Sfx();
 
@@ -198,23 +199,51 @@ function onMsg(d) {
   }
 }
 
-// 능력 탁구: 가진 능력 버튼(누르면 다음 타구에 적용) + 카드 고르기
-let abilSig = '';
+// 능력 탁구: 폰을 안 보고 쓰기
+//  - 화면 아무 데나 두 번 톡톡 = 고른 능력 켜기/끄기
+//  - 위/아래로 쓸기 = 다른 능력 고르기 (진동 횟수 = 몇 번째, TV 화면 목록에도 노란 테두리)
+//  - 버튼 한 번 누르기 = 그 능력 고르기 (켜지는 건 두 번 톡톡)
+const KIND = { atk: '공격', def: '방어', dis: '방해' };
+const BUZZ = { arm: [90], off: [20, 60, 20], wait: [8, 40, 8, 40, 8] };
+let abilSig = '', abState = null, selId = null;
+const buzz = (p) => { if (navigator.vibrate) navigator.vibrate(p); };
+function owned() { return (abState && abState.owned) || []; }
+function select(id, feel = true) {
+  const list = owned();
+  const k = list.findIndex((o) => o.id === id);
+  if (k < 0) return;
+  selId = id;
+  if (feel) { const pat = []; for (let n = 0; n <= k; n++) pat.push(35, 90); buzz(pat); }
+  if (net) net.send({ type: 'sel', id });
+  abilSig = '';
+  showAbil(abState);
+}
+function useSelected() {
+  const o = owned().find((x) => x.id === selId);
+  if (!o) return;
+  if (o.cd > 0) { buzz(BUZZ.wait); return; }
+  buzz(abState.armed === o.id ? BUZZ.off : BUZZ.arm);
+  if (net) net.send({ type: 'arm', id: o.id });
+}
 function showAbil(v) {
   const box = $('abil');
+  abState = v;
   box.hidden = !v;
   $('draft').hidden = !(v && v.pick);
   if (!v) return;
-  const sig = JSON.stringify(v);
+  const list = v.owned;
+  if (list.length && !list.some((o) => o.id === selId)) { selId = list[0].id; if (net) net.send({ type: 'sel', id: selId }); }
+  const sig = JSON.stringify(v) + selId;
   if (sig === abilSig) return;
   abilSig = sig;
-  box.innerHTML = v.owned.length ? '' : '<div class="hint" style="grid-column:1/-1;text-align:center">능력은 3점마다 더 많이 잃은 쪽이 골라요</div>';
-  for (const o of v.owned) {
+  box.innerHTML = list.length ? '<div class="hint abhelp">두 번 톡톡하면 켜기, 위아래로 쓸면 고르기</div>' : '<div class="hint abhelp">능력은 3점마다 더 많이 잃은 쪽이 골라요</div>';
+  for (const o of list) {
     const b = document.createElement('button');
-    b.className = `ab ${o.kind} ${v.armed === o.id ? 'on' : ''}`;
-    b.disabled = o.cd > 0;
-    b.innerHTML = `${o.name}<small>${o.cd > 0 ? `${o.cd}점 뒤에` : v.armed === o.id ? (o.kind === 'atk' ? '다음 타구에 발동' : '켜짐') : '누르면 켜기'}</small>`;
-    b.onclick = () => { if (net) net.send({ type: 'arm', id: o.id }); if (navigator.vibrate) navigator.vibrate(20); };
+    b.className = `ab ${o.kind} ${v.armed === o.id ? 'on' : ''} ${selId === o.id ? 'sel' : ''}`;
+    if (o.cd > 0) b.classList.add('cd');
+    const st = o.cd > 0 ? (o.cd >= 90 ? '다 씀' : `${o.cd}점 뒤에`) : v.armed === o.id ? (o.kind === 'atk' ? '다음 타구에 발동' : '켜짐') : '';
+    b.innerHTML = `${icon(o.id)}<span>${o.name}</span><small>${st}</small>`;
+    b.dataset.id = o.id;
     box.appendChild(b);
   }
   if (v.pick) {
@@ -223,11 +252,36 @@ function showAbil(v) {
     for (const k of v.pick) {
       const b = document.createElement('button');
       b.className = `pick ${k.kind}`;
-      b.innerHTML = `<b>${k.name}</b><span>${k.kind === 'atk' ? '공격' : '방어'} · ${k.desc}</span>`;
+      b.innerHTML = `${icon(k.id)}<div><i>${KIND[k.kind]}</i><b>${k.name}</b><span>${k.desc}</span></div>`;
       b.onclick = () => { if (net) net.send({ type: 'pick', id: k.id }); $('draft').hidden = true; };
       c.appendChild(b);
     }
   }
+}
+// 화면 전체 손짓 (경기 화면에서, 능력이 있을 때만)
+{
+  let down = null, lastTap = null;
+  const active = () => !$('game').hidden && $('draft').hidden && owned().length;
+  window.addEventListener('pointerdown', (e) => { down = active() ? { x: e.clientX, y: e.clientY, t: performance.now(), el: e.target } : null; }, { passive: true });
+  window.addEventListener('pointerup', (e) => {
+    if (!down) return;
+    const dx = e.clientX - down.x, dy = e.clientY - down.y, dt = performance.now() - down.t;
+    const el = down.el; down = null;
+    if (el.closest && el.closest('#calib2, #skip')) return;
+    if (Math.abs(dy) > 60 && Math.abs(dy) > Math.abs(dx) * 1.3 && dt < 600) {
+      // 쓸기: 위로 = 앞 능력, 아래로 = 다음 능력 (끝에서 돌아감)
+      const list = owned(), k = Math.max(0, list.findIndex((o) => o.id === selId));
+      select(list[(k + (dy < 0 ? -1 : 1) + list.length) % list.length].id);
+      lastTap = null;
+      return;
+    }
+    if (Math.hypot(dx, dy) > 30 || dt > 350) { lastTap = null; return; }
+    const now = performance.now();
+    if (lastTap && now - lastTap.t < 330 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 70) { lastTap = null; useSelected(); return; }
+    lastTap = { t: now, x: e.clientX, y: e.clientY };
+    const btn = el.closest && el.closest('.ab');
+    if (btn && btn.dataset.id !== selId) select(btn.dataset.id);
+  }, { passive: true });
 }
 
 function setHand(h) {
@@ -244,10 +298,17 @@ const calib = () => {
 };
 $('calib').onclick = calib;
 $('skip').onclick = () => { if (net) net.send({ type: 'skip' }); $('skip').hidden = true; };
-$('calib2').onclick = calib;
+// 경기 중 영점: 두 번 톡톡과 헷갈리지 않게 길게(0.6초) 누르기
+{
+  let t = null;
+  const b = $('calib2');
+  b.addEventListener('pointerdown', () => { clearTimeout(t); b.classList.add('hold'); t = setTimeout(() => { calib(); buzz([40]); b.classList.remove('hold'); }, 600); });
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => { clearTimeout(t); b.classList.remove('hold'); });
+}
 $('ready').onclick = () => {
   ready = !ready;
   $('ready').classList.toggle('on', ready);
   $('ready').textContent = ready ? '준비 완료 ✓' : '준비 완료';
   if (net) net.send({ type: 'ready', ready });
 };
+window.__phone = { showAbil, onMsg }; // 테스트용 (화면 확인)

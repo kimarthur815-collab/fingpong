@@ -24,8 +24,9 @@ export const SHOT = {
 // 콤보: 이 판정 이상이 이어지면 콤보
 export const comboOk = (g) => g === 'PERFECT' || g === 'GREAT';
 
-export function gradeOf(dtMs) {
-  const a = Math.abs(dtMs);
+// k: 판정 폭 배율 (능력 '집중' 2배, '판정 조이기' 0.43배)
+export function gradeOf(dtMs, k = 1) {
+  const a = Math.abs(dtMs) / k;
   return a <= JUDGE.perfect ? 'PERFECT' : a <= JUDGE.great ? 'GREAT' : a <= JUDGE.good ? 'GOOD' : a <= JUDGE.miss ? 'BAD' : 'MISS';
 }
 
@@ -80,7 +81,7 @@ export class SwingTracker {
   }
   // tHit: 공이 맞은(맞을) 때 (초). 돌려줌: { grade, dt(ms, + 일찍 / - 늦게), noSwing, final }
   //  final=false: 아직 모름 (늦게 휘두르는 중일 수 있음 — 폰 값이 30~50ms 늦게 오므로 맞은 순간엔 안 보일 수 있음)
-  judge(tHit) {
+  judge(tHit, k = 1) {
     const known = this.prev ? this.prev.t : -Infinity; // 받은 폰 값이 어디까지인지
     const waitOver = known >= tHit + JUDGE.lateWait;
     let s = null, best = Infinity;
@@ -92,7 +93,7 @@ export class SwingTracker {
     }
     if (!s) return { grade: 'BAD', dt: null, noSwing: true, final: waitOver }; // 안 휘두르고 갖다 대기만 함
     const dt = (tHit - s.tp) * 1000;
-    let grade = gradeOf(dt);
+    let grade = gradeOf(dt, k);
     if (grade === 'MISS' && dt < 0) grade = 'BAD'; // 늦은 건 이미 맞았으니 헛스윙은 아님
     return { grade, dt, noSwing: false, peak: s.x.wp, final: s.x.done || waitOver };
   }

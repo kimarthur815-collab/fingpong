@@ -102,6 +102,16 @@ export class Sfx {
     }
   }
   game() { this._notes([587, 784, 988], 0.12, 0.22, 0.18); }
+  // 능력 발동: 공격은 짧게 올라가는 음, 방어는 낮게 두 음, 방해는 흔들리는 음, 되감기는 내려가는 음, 충전은 높게 세 음
+  abil(id) {
+    if (!this.ok) return;
+    const t = this.ctx.currentTime + 0.005;
+    if (id === 'rewind') this._notes([988, 784, 587, 440], 0.06, 0.12, 0.12);
+    else if (id === 'banzai') this._notes([880, 1175, 1568], 0.06, 0.14, 0.13);
+    else if (['squeeze', 'mirror', 'fog'].includes(id)) { this._tone(t, 330, 0.18, 0.1, 'triangle'); this._tone(t + 0.09, 311, 0.18, 0.1, 'triangle'); }
+    else if (['slow', 'giant', 'wall', 'shrink', 'body', 'twins', 'focus'].includes(id)) { this._tone(t, 392, 0.14, 0.11, 'triangle'); this._tone(t + 0.08, 523, 0.2, 0.11, 'triangle'); }
+    else this._notes([659, 988], 0.05, 0.12, 0.12);
+  }
   // 타이밍 판정: PERFECT 밝은 두 음이 올라감, GREAT 맑은 한 음, GOOD 짧고 작게, BAD 낮고 둔하게, MISS 바람 빠지는 소리. 콤보 10마다 짧은 팡파르
   judge(grade, combo = 0) {
     if (!this.ok) return;

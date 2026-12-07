@@ -14,6 +14,7 @@
   --sig: #ffcf33; /* 신호 노랑: 서브·PERFECT·주 버튼 */
   --clay: #c2412f; /* 바닥 적갈색: 경고·MISS */
   --ok: #3ccf8e;
+  --atk: #e0604c; --def: #4d8ef0; --dis: #a98bff; /* 능력 종류: 공격·방어·방해 */
   --p0: #f1ede4; --p1: #8d97a8; /* 선수 색 (마네킹과 같음) */
   --num: "Big Shoulders Display", "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", sans-serif;
   --font: "Pretendard Variable", Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
@@ -182,15 +183,28 @@ h3 { margin: 0 0 4px; font-size: 18px; font-weight: 800; }
 .ab-hud { position: absolute; top: 112px; left: 22px; display: flex; flex-direction: column; gap: 4px; pointer-events: none; }
 .ab-hud.right { left: auto; right: 16px; align-items: flex-end; }
 #hud.two .ab-hud { top: 112px; }
-.ab-hud span { font-size: 13px; font-weight: 700; padding: 3px 10px 3px 8px; background: rgba(18, 35, 74, 0.9); border-left: 4px solid var(--line); }
-.ab-hud span.atk { border-left-color: var(--clay); } .ab-hud span.def { border-left-color: var(--blue); }
-.ab-hud span.on { background: var(--clay); } .ab-hud span.def.on { background: var(--blue); }
-.ab-hud span.cd { opacity: 0.45; }
+.ico { width: 1.25em; height: 1.25em; flex: none; vertical-align: -0.25em; }
+.ab-hud span { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 700; padding: 4px 10px 4px 8px; background: rgba(18, 35, 74, 0.92); border-left: 4px solid var(--kc, var(--line)); outline: 2px solid transparent; outline-offset: -2px; }
+.ab-hud span .ico { color: var(--kc); }
+.ab-hud span em { font-style: normal; font: 800 15px/1 var(--num); color: var(--steel); margin-left: 2px; }
+.ab-hud .atk { --kc: var(--atk); } .ab-hud .def { --kc: var(--def); } .ab-hud .dis { --kc: var(--dis); }
+.ab-hud span.on { background: var(--kc); color: var(--night); } .ab-hud span.on .ico { color: var(--night); }
+.ab-hud span.sel { outline-color: var(--sig); }
+.ab-hud span.cd { opacity: 0.5; }
+/* 능력 발동 띠: 판정 도장 아래 */
+.abfx { position: absolute; top: calc(3.5% + clamp(70px, 10vw, 130px)); transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
+  background: rgba(18, 35, 74, 0.95); border-left: 6px solid var(--kc); padding: 6px 16px 6px 10px; pointer-events: none; white-space: nowrap; }
+.abfx .ico { width: 30px; height: 30px; color: var(--kc); }
+.abfx b { font-size: clamp(18px, 2vw, 26px); font-weight: 800; }
+.abfx span { color: var(--steel); font-weight: 700; font-size: 14px; }
+.abfx.atk { --kc: var(--atk); } .abfx.def { --kc: var(--def); } .abfx.dis { --kc: var(--dis); }
 .draft { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); border-top: 6px solid var(--sig); padding: 18px 20px 20px; width: min(740px, 92vw); }
 .draft h3 { margin: 0 0 12px; font-size: 20px; }
 .draft .cards { display: flex; gap: 10px; }
-.draft button { flex: 1; color: var(--chalk); background: var(--navy2); border: 1px solid var(--line); border-top: 5px solid var(--line); border-radius: 0; padding: 12px 12px 14px; text-align: left; }
-.draft button.atk { border-top-color: var(--clay); } .draft button.def { border-top-color: var(--blue); }
+.draft button { flex: 1; color: var(--chalk); background: var(--navy2); border: 1px solid var(--line); border-top: 5px solid var(--kc); border-radius: 0; padding: 12px 12px 14px; text-align: left; }
+.draft button.atk { --kc: var(--atk); } .draft button.def { --kc: var(--def); } .draft button.dis { --kc: var(--dis); }
+.draft button .ico.big { width: 44px; height: 44px; color: var(--kc); display: block; margin-bottom: 8px; }
+.draft button i { font-style: normal; font-size: 12px; font-weight: 800; color: var(--kc); }
 .draft button:hover:not(:disabled) { border-color: var(--sig); }
 .draft button b { display: block; font-size: 19px; margin-bottom: 4px; }
 .draft button small { color: var(--steel); font-size: 13px; }

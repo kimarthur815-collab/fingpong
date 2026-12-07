@@ -10,7 +10,8 @@ import qrcode from '../vendor/qrcode.js';
 import { PHONE_DISPLAY, autoFullscreen } from './device.js';
 import { Sfx } from './sfx.js';
 import { Records } from './records.js';
-import { ABIL } from './ability.js';
+import { ABIL, KIND_NAME } from './ability.js';
+import { icon } from './icons.js';
 
 const $ = (s) => document.querySelector(s);
 const HL = TABLE.L / 2;
@@ -181,7 +182,7 @@ net.on('phone-msg', (slot, d) => {
   if (d.type === 'calib') {
     const ok = h.calibrate(link && link.sample, true);
     net.sendPhone(slot, { type: 'info', text: ok ? '영점을 맞췄어요' : '폰 뒷면이 화면 쪽을 보게 들고 다시 눌러 주세요' });
-  } else if (d.type === 'skip') { if (app.game) app.game.skipReplay(); } else if (d.type === 'arm') { if (app.game) app.game.abArm(i, d.id); } else if (d.type === 'pick') { if (app.game) app.game.abPick(i, d.id); } else if (d.type === 'hand') h.hand = d.hand === 'L' ? 'L' : 'R';
+  } else if (d.type === 'skip') { if (app.game) app.game.skipReplay(); } else if (d.type === 'arm') { if (app.game) app.game.abArm(i, d.id); } else if (d.type === 'sel') { (app.abSel ||= [null, null])[i] = d.id; app.abVer = -1; } else if (d.type === 'pick') { if (app.game) app.game.abPick(i, d.id); } else if (d.type === 'hand') h.hand = d.hand === 'L' ? 'L' : 'R';
   else if (d.type === 'ready') h.readyFlag = !!d.ready;
 });
 
@@ -415,7 +416,8 @@ function startGame(firstServer, bestOf) {
       if (e.type === 'murmur') sfx.murmur();
       if (e.type === 'replay') sendPhones({ type: 'replay', on: e.on });
       if (e.type === 'hit' && !app.ability && app.local.includes(e.who) && app.game.kind[e.who] === 'human') Records.hit(e.speed, e.spin, app.mode); // 능력 탁구 타구는 기록 안 함
-      if (e.type === 'fx' && e.p) { scene3d.impact(e.p, 16); if (e.id === 'wall') sfx.hit(12); }
+      if (e.type === 'fx' && e.p) { scene3d.impact(e.p, 16); if (e.id === 'wall' || e.id === 'body') sfx.hit(12); }
+      if (e.type === 'fx') showAbilFx(e);
       if (e.type === 'picked' || e.type === 'arm') sfx.point();
       if (e.type === 'judge' && app.local.includes(e.who)) showJudge(e);
       if (e.type === 'hit') {
@@ -447,6 +449,22 @@ function name(i) {
   if (app.game.kind[i] === 'cpu') return 'CPU';
   if (app.mode === 'online') return i === app.localIndex ? `나 (${i + 1}P)` : `상대 (${i + 1}P)`;
   return `${i + 1}P`;
+}
+// 능력이 발동하면 판정 도장 아래에 아이콘 + 이름 띠 (중계 화면의 자막처럼)
+const FX_NAME = { hitchStop: ['hitch', '멈칫!'], kickTurn: ['kick', '꺾였다!'], charge: ['banzai', '충전 완료'], slow: ['slow'], rewind: ['rewind', '되감기!'] };
+const abFxTimers = [0, 0];
+function showAbilFx(e) {
+  const [id, label] = FX_NAME[e.id] || [e.id];
+  if (!ABIL[id]) return;
+  const who = e.who, el = $(`#abFx${who}`);
+  if (!el) return;
+  el.style.left = app.mode === 'local' ? (who === 0 ? '25%' : '75%') : '50%';
+  el.className = `abfx ${ABIL[id].kind}`;
+  el.innerHTML = `${icon(id)}<b>${label || ABIL[id].name}</b><span>${app.mode === 'cpu' && who === 1 ? 'CPU' : name(who)}</span>`;
+  el.hidden = false;
+  clearTimeout(abFxTimers[who]);
+  abFxTimers[who] = setTimeout(() => { el.hidden = true; }, 1300);
+  sfx.abil(id);
 }
 // 타이밍 판정 도장: 그 사람 화면 위쪽 가운데. EARLY/LATE는 GREAT·GOOD·BAD 밑에, 콤보는 2부터 오른쪽에
 const judgeTimers = [0, 0];
@@ -523,10 +541,13 @@ function updateAbilityHud(g) {
   if (!ab || app.abVer === ab.ver) return;
   app.abVer = ab.ver;
   for (const i of [0, 1]) {
+    // 폰에서 고른 능력(sel)은 노란 테두리: 폰을 안 보고도 TV에서 뭘 고른 건지 보임
+    const sel = app.abSel && app.abSel[i];
     $(`#abHud${i}`).innerHTML = ab.owned[i].map((o) => {
       const d = ABIL[o.id];
       const st = ab.armed[i] === o.id ? 'on' : o.cd > 0 ? 'cd' : '';
-      return `<span class="${d.kind} ${st}">${d.name}${o.cd > 0 ? ` · ${o.cd}` : ''}</span>`;
+      const wait = o.cd > 0 ? (d.once ? '<em>다 씀</em>' : `<em>${o.cd}</em>`) : ab.armed[i] === 'banzai' && o.id === 'banzai' && !ab.charged[i] ? '<em>두 팔 들기</em>' : '';
+      return `<span class="${d.kind} ${st}${sel === o.id ? ' sel' : ''}">${icon(o.id)}${d.name}${wait}</span>`;
     }).join('');
   }
   const pk = ab.pick;
@@ -534,7 +555,7 @@ function updateAbilityHud(g) {
     const remote = g.kind[pk.who] === 'remote';
     const human = g.kind[pk.who] === 'human';
     $('#draftBox').innerHTML = `<h3>${remote ? '상대가 능력을 고르는 중' : `${name(pk.who)} 능력 고르기`} <small class="muted">${human ? '폰이나 여기서 고르세요' : ''}</small></h3>`
-      + (pk.cards ? `<div class="cards">${pk.cards.map((id) => `<button class="${ABIL[id].kind}" data-pick="${id}" ${human ? '' : 'disabled'}><b>${ABIL[id].name}</b><small>${ABIL[id].kind === 'atk' ? '공격' : '방어'} · ${ABIL[id].desc}</small></button>`).join('')}</div>` : '');
+      + (pk.cards ? `<div class="cards">${pk.cards.map((id) => `<button class="${ABIL[id].kind}" data-pick="${id}" ${human ? '' : 'disabled'}>${icon(id, 'ico big')}<i>${KIND_NAME[ABIL[id].kind]}</i><b>${ABIL[id].name}</b><small>${ABIL[id].desc}</small></button>`).join('')}</div>` : '');
     $('#draftBox').querySelectorAll('[data-pick]').forEach((b) => { b.onclick = () => g.abPick(pk.who, b.dataset.pick); });
   }
   for (const i of app.local) net.sendPhone(slotOf(i), { type: 'abil', view: g.abView(i) });
@@ -596,7 +617,7 @@ function frame(now) {
   const views = [];
   if (!((app.screen === 'hud' || app.screen === 'over') && app.game)) {
     scene3d.setBallFx(null);
-    for (const i of [0, 1]) { scene3d.setPaddleScale(i, 1); scene3d.setWall(i, false); }
+    for (const i of [0, 1]) { scene3d.setPaddleScale(i, 1); scene3d.setWall(i, false); scene3d.setTwins(i, false); }
     $('#hud').classList.remove('slowmo');
   }
   if (app.screen === 'prep') {
@@ -633,13 +654,17 @@ function frame(now) {
       opacity: fx.ghost ? 0.06 : 1, fire: fx.kind === 'fire',
       decoys: fx.decoys && fx.decoys.map((smp) => { const k = Math.round((g.world.t - fx.t0) / 0.01); return k < smp.length ? smp[k].p : null; }),
     } : null);
-    for (const i of [0, 1]) { scene3d.setPaddleScale(i, rf ? 1 : g.padScale(i)); scene3d.setWall(i, !rf && !!(g.ab && g.ab.wall[i])); }
+    for (const i of [0, 1]) {
+      scene3d.setPaddleScale(i, rf ? 1 : g.padScale(i));
+      scene3d.setWall(i, !rf && !!(g.ab && g.ab.wall[i]));
+      scene3d.setTwins(i, !rf && !!(g.ab && g.ab.twins[i]), (humans[i] && humans[i].right) || [1, 0, 0]);
+    }
     $('#hud').classList.toggle('slowmo', !rf && g.timeScale < 1);
     if (rf) scene3d.setBall(rf.ball, rf.w, dt * g.replay.speed, true);
     else scene3d.setBall(g.world.ball.p, g.world.ball.w, dt * g.speed, true);
     const viewOf = (i, rect) => (humans[i].view === 'fp'
-      ? { player: i, rect, fp: true, eye: humans[i].eye() }
-      : { player: i, rect, rootX: g.rootX(i) });
+      ? { player: i, rect, fp: true, eye: humans[i].eye(), fog: !!(g.ab && g.ab.fog[1 - i]) }
+      : { player: i, rect, rootX: g.rootX(i), fog: !!(g.ab && g.ab.fog[1 - i]) });
     if (rf) views.push({ replay: true, ball: rf.ball, rect: [0, 0, 1, 1] }); // 리플레이는 옆에서 보는 중계 시점
     else if (app.mode === 'local') views.push(viewOf(0, [0, 0, 0.5, 1]), viewOf(1, [0.5, 0, 0.5, 1]));
     else views.push(viewOf(app.mode === 'online' ? app.localIndex : 0, [0, 0, 1, 1]));

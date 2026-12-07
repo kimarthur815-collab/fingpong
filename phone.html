@@ -48,23 +48,28 @@
   /* 능력 탁구 */
   #abil[hidden], #draft[hidden] { display:none; }
   #abil { display:grid; grid-template-columns: 1fr 1fr; gap:8px; }
-  .ab { font:inherit; font-weight:800; font-size:17px; border-radius:0; border:1px solid var(--line); border-top:5px solid var(--line); background:var(--navy); color:var(--chalk);
-    padding:14px 8px; min-height:76px; }
-  .ab small { display:block; font-weight:500; font-size:12px; color:var(--steel); margin-top:2px; }
-  .ab.atk { border-top-color:var(--clay); } .ab.def { border-top-color:var(--blue); }
-  .ab.on { background:var(--clay); } .ab.on small { color:var(--chalk); }
-  .ab.def.on { background:var(--blue); }
-  .ab:disabled { opacity:.38; }
+  .abhelp { grid-column:1/-1; text-align:center; font-size:14px; }
+  .ab { --kc:var(--line); font:inherit; font-weight:800; font-size:16px; border-radius:0; border:1px solid var(--line); border-top:5px solid var(--kc); background:var(--navy); color:var(--chalk);
+    padding:10px 8px 10px; min-height:96px; display:flex; flex-direction:column; align-items:center; gap:4px; outline:3px solid transparent; outline-offset:-3px; }
+  .ab svg { width:34px; height:34px; color:var(--kc); }
+  .ab small { font-weight:500; font-size:12px; color:var(--steel); min-height:1.2em; }
+  .ab.atk { --kc:#e0604c; } .ab.def { --kc:#4d8ef0; } .ab.dis { --kc:#a98bff; }
+  .ab.sel { outline-color:var(--sig); }
+  .ab.on { background:var(--kc); color:var(--night); } .ab.on svg, .ab.on small { color:var(--night); }
+  .ab.cd { opacity:.42; }
+  #calib2.hold { background:var(--sig); color:var(--night); transition:background .6s linear; }
   #draft { position:fixed; inset:0; background:rgba(7,12,28,.97); z-index:5; display:flex; flex-direction:column; gap:12px;
     padding: calc(20px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom)); }
   #draft h2 { margin:0 0 4px; font-size:22px; }
-  .pick { font:inherit; text-align:left; border-radius:0; border:1px solid var(--line); border-top:5px solid var(--line); background:var(--navy); color:var(--chalk); padding:16px; flex:1; }
-  .pick b { font-size:22px; display:block; } .pick span { color:var(--steel); font-size:15px; }
-  .pick.atk { border-top-color:var(--clay); } .pick.def { border-top-color:var(--blue); }
+  .pick { --kc:var(--line); font:inherit; text-align:left; border-radius:0; border:1px solid var(--line); border-left:6px solid var(--kc); background:var(--navy); color:var(--chalk); padding:14px; flex:1; display:flex; gap:14px; align-items:center; }
+  .pick svg { width:52px; height:52px; flex:none; color:var(--kc); }
+  .pick i { font-style:normal; font-size:12px; font-weight:800; color:var(--kc); }
+  .pick b { font-size:21px; display:block; } .pick span { color:var(--steel); font-size:14px; }
+  .pick.atk { --kc:#e0604c; } .pick.def { --kc:#4d8ef0; } .pick.dis { --kc:#a98bff; }
 </style>
 <script src="vendor/peerjs.min.js"></script>
-<script type="importmap" id="vmap">{"imports": {"./js/ability.js": "./js/ability.js?v=0f1a9914", "./js/ai-worker.js": "./js/ai-worker.js?v=0f1a9914", "./js/ai.js": "./js/ai.js?v=0f1a9914", "./js/arm.js": "./js/arm.js?v=0f1a9914", "./js/avatar.js": "./js/avatar.js?v=0f1a9914", "./js/body.js": "./js/body.js?v=0f1a9914", "./js/device.js": "./js/device.js?v=0f1a9914", "./js/easy.js": "./js/easy.js?v=0f1a9914", "./js/game.js": "./js/game.js?v=0f1a9914", "./js/judge.js": "./js/judge.js?v=0f1a9914", "./js/main.js": "./js/main.js?v=0f1a9914", "./js/net.js": "./js/net.js?v=0f1a9914", "./js/phone.js": "./js/phone.js?v=0f1a9914", "./js/physics.js": "./js/physics.js?v=0f1a9914", "./js/pose-worker.js": "./js/pose-worker.js?v=0f1a9914", "./js/pose.js": "./js/pose.js?v=0f1a9914", "./js/records.js": "./js/records.js?v=0f1a9914", "./js/rules.js": "./js/rules.js?v=0f1a9914", "./js/scene.js": "./js/scene.js?v=0f1a9914", "./js/sfx.js": "./js/sfx.js?v=0f1a9914", "./vendor/mediapipe/vision_bundle.js": "./vendor/mediapipe/vision_bundle.js?v=0f1a9914", "./vendor/qrcode.js": "./vendor/qrcode.js?v=0f1a9914", "./vendor/three.min.js": "./vendor/three.min.js?v=0f1a9914"}}</script>
-<script type="module" src="js/phone.js?v=0f1a9914"></script>
+<script type="importmap" id="vmap">{"imports": {"./js/ability.js": "./js/ability.js?v=978d1e16", "./js/ai-worker.js": "./js/ai-worker.js?v=978d1e16", "./js/ai.js": "./js/ai.js?v=978d1e16", "./js/arm.js": "./js/arm.js?v=978d1e16", "./js/avatar.js": "./js/avatar.js?v=978d1e16", "./js/body.js": "./js/body.js?v=978d1e16", "./js/device.js": "./js/device.js?v=978d1e16", "./js/easy.js": "./js/easy.js?v=978d1e16", "./js/game.js": "./js/game.js?v=978d1e16", "./js/icons.js": "./js/icons.js?v=978d1e16", "./js/judge.js": "./js/judge.js?v=978d1e16", "./js/main.js": "./js/main.js?v=978d1e16", "./js/net.js": "./js/net.js?v=978d1e16", "./js/phone.js": "./js/phone.js?v=978d1e16", "./js/physics.js": "./js/physics.js?v=978d1e16", "./js/pose-worker.js": "./js/pose-worker.js?v=978d1e16", "./js/pose.js": "./js/pose.js?v=978d1e16", "./js/records.js": "./js/records.js?v=978d1e16", "./js/rules.js": "./js/rules.js?v=978d1e16", "./js/scene.js": "./js/scene.js?v=978d1e16", "./js/sfx.js": "./js/sfx.js?v=978d1e16", "./vendor/mediapipe/vision_bundle.js": "./vendor/mediapipe/vision_bundle.js?v=978d1e16", "./vendor/qrcode.js": "./vendor/qrcode.js?v=978d1e16", "./vendor/three.min.js": "./vendor/three.min.js?v=978d1e16"}}</script>
+<script type="module" src="js/phone.js?v=978d1e16"></script>
 </head>
 <body>
 <main>
@@ -92,7 +97,7 @@
       <div id="abil" hidden></div>
       <button id="skip" class="big" hidden>리플레이 건너뛰기</button>
       <p class="hint" style="text-align:center">라켓이 틀어졌으면 준비 자세로 쥐고 다시 누르세요</p>
-      <button id="calib2" class="big alt">영점 다시 맞추기</button>
+      <button id="calib2" class="big alt">영점 다시 맞추기 (길게 누르기)</button>
     </div>
   </section>
 </main>

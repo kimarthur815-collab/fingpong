@@ -270,6 +270,14 @@ export class Scene3D {
     });
     this.paddles = [makePaddle(), makePaddle()];
     scene.add(...this.paddles);
+    // 분신술: 좌우 반투명 분신 라켓 (선수마다 2개)
+    this.twins = [0, 1].map(() => [0, 1].map(() => {
+      const g = makePaddle();
+      g.traverse((m) => { if (m.isMesh) { m.material = m.material.clone(); m.material.transparent = true; m.material.opacity = 0.38; m.castShadow = false; } });
+      g.visible = false;
+      scene.add(g);
+      return g;
+    }));
     this.avatars = PLAYER_COLORS.map((c) => new Mannequin(c.body, c.joint));
     for (const a of this.avatars) scene.add(a.group);
     this.cams = [0, 1].map(() => new THREE.PerspectiveCamera(50, 1, 0.05, 80));
@@ -402,6 +410,18 @@ export class Scene3D {
     });
   }
   setPaddleScale(i, k) { this.paddles[i].scale.setScalar(k); }
+  // 분신 라켓: 진짜 라켓 자세 그대로 좌우(right 방향)로 off만큼
+  setTwins(i, on, right = [1, 0, 0], off = 0.7) {
+    const m = this.paddles[i];
+    this.twins[i].forEach((g, k) => {
+      g.visible = on && m.visible;
+      if (!g.visible) return;
+      const s = k === 0 ? 1 : -1;
+      g.position.set(m.position.x + right[0] * off * s, m.position.y + right[1] * off * s, m.position.z + right[2] * off * s);
+      g.quaternion.copy(m.quaternion);
+      g.scale.copy(m.scale);
+    });
+  }
   setWall(i, on) { this.walls[i].visible = on; }
   // 플레이어 i 뒤에서 보는 3인칭 카메라
   _followCam(i, rootX, dt) {
@@ -473,7 +493,11 @@ export class Scene3D {
       else if (cam === this.mirrorCam) cam.fov = w / h < 0.9 ? 34 / Math.max(0.45, w / h) * 0.9 : 34; // 좁은 칸이면 팔 벌려도 다 보이게
       else cam.fov = cam === this.orbitCam ? 40 : (w / h < 0.8 ? 76 : w / h < 1.2 ? 58 : 48);
       cam.updateProjectionMatrix();
+      // 안개(능력): 이 선수 화면만 네트 너머가 뿌옇게
+      const fog = this.scene.fog;
+      if (v.fog && fog) { const dz = Math.abs(cam.position.z); fog.near = Math.max(0.5, dz - 0.25); fog.far = fog.near + 1.7; }
       r.render(this.scene, cam);
+      if (v.fog && fog) { fog.near = 9; fog.far = 26; }
       if (this.scene.scale.x !== 1) { this.scene.scale.x = 1; this.scene.updateMatrixWorld(true); }
       if (v.fp) this.avatars[v.player].parts.head.visible = true;
     }
