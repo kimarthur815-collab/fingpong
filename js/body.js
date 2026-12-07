@@ -36,6 +36,11 @@ export const TUNE = {
   vis: 0.3, // 이보다 확실하면 관절이 보인다고 봄 (낮을수록 후함)
   leadFrames: 1.5, // 앞당겨 예측: 화면에 실제로 보이기까지 걸리는 프레임 수만큼 폰 회전을 미리 계산
   leadMax: 0.06, // 앞당기는 최대 시간(초)
+  phoneAgeMax: 0.06, // 폰 샘플이 늦게 온 만큼 앞당기는 최대 시간(초)
+  rootCut: 3.0, rootBeta: 1.5, // 몸 위치 필터 (One Euro: 기본 차단 주파수 Hz, 속도에 따라 더 빠르게)
+  jointCut: 3.0, jointBeta: 0.8, // 관절 필터
+  rootVelK: 0.5, // 몸 속도를 새 카메라 값 쪽으로 옮기는 비율
+  bodyPredict: 0.1, // 카메라 지연만큼 몸 위치를 앞당기는 최대 시간(초)
   autoSpeed: 3.2, // 카메라 없이: 캐릭터가 알아서 움직이는 최대 속도(m/s)
   phoneTossMin: 0.3, // 카메라 없이: 폰을 이 속도(m/s) 넘게 위로 들면 토스 준비
 };
@@ -101,8 +106,8 @@ export class HumanPlayer {
     this.base = [0, 0, this.side * (HL + 0.65)];
     this.root = this.base.slice();
     this.rootVel = [0, 0, 0];
-    this.rootF = new OneEuro(2.0, 1.0);
-    this.jointF = new OneEuro(3.0, 0.8);
+    this.rootF = new OneEuro(TUNE.rootCut, TUNE.rootBeta);
+    this.jointF = new OneEuro(TUNE.jointCut, TUNE.jointBeta);
     this.qUp = quat.fromAxisAngle([0, 1, 0], this.side > 0 ? Math.PI : 0); // 라켓을 세워 상대를 향한 자세
     this.qOff = [0, 0, 0, 1]; // 손 → 라켓 (영점 때 쥔 자세만큼)
     this.qHand = this.qNow;
@@ -238,7 +243,7 @@ export class HumanPlayer {
       this.tSample = ts;
     }
     // 받은 값을 지금 + 화면 지연(lead)까지 앞당김
-    const age = clamp(now / 1000 - this.tSample, 0, 0.06) + clamp(this.lead || 0, 0, TUNE.leadMax);
+    const age = clamp(now / 1000 - this.tSample, 0, TUNE.phoneAgeMax) + clamp(this.lead || 0, 0, TUNE.leadMax);
     let rv = v3.mul(this.wSample, age);
     if (this.alpha) {
       const r2 = v3.add(rv, v3.mul(this.alpha, 0.5 * age * age));
@@ -429,7 +434,7 @@ export class HumanPlayer {
     JOINTS.forEach((k, idx) => { rel[k] = [sm[idx * 3], sm[idx * 3 + 1], sm[idx * 3 + 2]]; });
     const rootPrev = this.cam ? this.cam.root : rootT;
     const rootS = this.rootF.filter([rootT[0], hipY, rootT[2]], dt);
-    this.rootVel = v3.lerp(this.rootVel, v3.mul(v3.sub(rootS, rootPrev), 1 / dt), 0.35);
+    this.rootVel = v3.lerp(this.rootVel, v3.mul(v3.sub(rootS, rootPrev), 1 / dt), TUNE.rootVelK);
     // 라켓 팔 회전 중심(팔꿈치~어깨)의 속도: 밀어내기처럼 회전 없는 움직임도 라켓 속도에 넣기 위해
     const pivotW = v3.add(rootS, rel[Rr + 'Sh']);
     if (this.cam && this.cam.pivot) {
@@ -494,7 +499,7 @@ export class HumanPlayer {
         return this.paddle;
       }
       // 몸 위치는 카메라 사이를 부드럽게 이어 줌
-      const age = clamp(t - cam.t, 0, 0.1);
+      const age = clamp(t - cam.t, 0, TUNE.bodyPredict);
       const root = v3.add(cam.root, v3.mul([this.rootVel[0], 0, this.rootVel[2]], age));
       J = {};
       for (const k of JOINTS) J[k] = v3.add(root, cam.rel[k]);

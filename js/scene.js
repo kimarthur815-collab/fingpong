@@ -200,7 +200,10 @@ function fpFov(aspect) {
 export class Scene3D {
   constructor(canvas) {
     // 폰 화면은 가볍게: 계단 현상 보정 끄고 해상도 1배 (fps가 반응 속도에 더 중요)
-    const r = new THREE.WebGLRenderer({ canvas, antialias: !PHONE_DISPLAY, powerPreference: 'high-performance' });
+    // desynchronized: 브라우저 합성 단계를 건너뛰어 화면에 한 프레임 빨리 보임 (지원하는 브라우저만)
+    let context = null;
+    try { context = canvas.getContext('webgl2', { antialias: !PHONE_DISPLAY, powerPreference: 'high-performance', desynchronized: true, alpha: false, depth: true, stencil: false }); } catch (e) { /* */ }
+    const r = new THREE.WebGLRenderer(context ? { canvas, context, antialias: !PHONE_DISPLAY } : { canvas, antialias: !PHONE_DISPLAY, powerPreference: 'high-performance' });
     r.setPixelRatio(Math.min(window.devicePixelRatio || 1, PHONE_DISPLAY ? 1 : 1.75));
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;

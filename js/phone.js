@@ -2,6 +2,7 @@
 import { PhoneNet } from './net.js';
 import { autoFullscreen } from './device.js';
 import { Sfx } from './sfx.js';
+import { quat } from './physics.js';
 
 const sfx = new Sfx();
 
@@ -31,6 +32,7 @@ function eulerToQuat(a, b, g) {
 
 let net = null;
 let q = null;
+let qT = 0; // q를 받은 시각 (기울기 이벤트)
 let w = [0, 0, 0];
 let acc = [0, 0, 0]; // 중력 뺀 가속도 (기기 좌표, m/s²)
 let gotMotion = false;
@@ -52,7 +54,14 @@ function send() {
   const r5 = (x) => Math.round(x * 1e5) / 1e5;
   const r3 = (x) => Math.round(x * 1e3) / 1e3;
   const r2 = (x) => Math.round(x * 100) / 100;
-  net.send(['s', Math.round(performance.now() * 10) / 10, r5(q[0]), r5(q[1]), r5(q[2]), r5(q[3]), r3(w[0]), r3(w[1]), r3(w[2]), r2(acc[0]), r2(acc[1]), r2(acc[2])]);
+  const now = performance.now();
+  // 기울기 이벤트 뒤로 지난 시간만큼 회전 속도로 앞당김 (기울기와 회전 속도 이벤트가 따로 오는 기기)
+  let qs = q;
+  if (!fastOn && qT) {
+    const dt = Math.min(Math.max(now - qT, 0), 30) / 1000;
+    if (dt > 0) qs = quat.integrate(q, quat.rotate(q, w), dt);
+  }
+  net.send(['s', Math.round(now * 10) / 10, r5(qs[0]), r5(qs[1]), r5(qs[2]), r5(qs[3]), r3(w[0]), r3(w[1]), r3(w[2]), r2(acc[0]), r2(acc[1]), r2(acc[2])]);
 }
 
 // 센서 고속 모드 (안드로이드 크롬): 센서를 초당 120번 직접 읽음.
@@ -93,6 +102,8 @@ function startFast() {
 function onOrient(e) {
   if (fastOn || e.alpha == null) return;
   q = eulerToQuat(e.alpha, e.beta, e.gamma);
+  qT = performance.now();
+  send(); // 새 기울기는 회전 속도 이벤트를 기다리지 않고 바로 보냄
 }
 function onMotion(e) {
   if (fastOn) { if (!fastLin) onMotionAcc(e); return; } // 고속 모드면 회전·가속도 센서 값이 따로 옴

@@ -125,8 +125,8 @@ export class PoseTracker {
     const newFrame = v.currentTime !== this.lastVT;
     if (this.worker) {
       const now = performance.now();
-      // 폰 화면은 인식을 초당 15번으로 제한 (라켓은 폰 센서로 바로 움직이니, 남는 힘으로 화면을 빠르게)
-      if (newFrame && !this.busy && !(PHONE_DISPLAY && now - (this.lastStart || 0) < 66)) {
+      // 폰 화면은 인식을 초당 25번으로 제한 (몸 반응과 화면 fps 사이 균형)
+      if (newFrame && !this.busy && !(PHONE_DISPLAY && now - (this.lastStart || 0) < 40)) {
         this.lastVT = v.currentTime;
         this.busy = true;
         this.lastStart = now;
