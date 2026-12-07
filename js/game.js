@@ -26,6 +26,8 @@ export const HELP = {
 };
 const POINT_PAUSE = 1.8;
 // 공 쪽 라켓 보정 최대 거리(m), 카메라를 쓸 때: 기본 + 휘두르는 중이면 더 (임시값)
+// 리플레이: 득점 2초 전부터 0.35초 뒤까지. 앞은 0.8배, 마지막 0.8초는 0.4배 슬로 → 약 3.9초 (예전 3.25초 전부 0.4배 → 약 8초)
+export const REPLAY = { before: 2.0, after: 0.35, slowLast: 0.8, fast: 0.8, slow: 0.4 };
 export const REACH = { cam: 0.1, camSwing: 0.2 };
 
 export class Game {
@@ -168,7 +170,8 @@ export class Game {
     }
     if (this.state === 'replay') {
       const r = this.replay;
-      r.t += dtReal * r.speed;
+      // 앞부분은 0.8배로 빨리, 득점 직전 0.8초만 0.4배 슬로
+      r.t += dtReal * (r.t < r.slowFrom ? REPLAY.fast : REPLAY.slow);
       if (r.t >= r.end) this._finishPoint();
       return;
     }
@@ -276,10 +279,10 @@ export class Game {
   skipReplay() { if (this.state === 'replay') this._finishPoint(); }
   _startReplay() {
     this.replayWanted = false;
-    const tEnd = this.pointT + 0.45;
-    const frames = this.rec.filter((f) => f.t >= this.pointT - 2.8 && f.t <= tEnd);
+    const tEnd = this.pointT + REPLAY.after;
+    const frames = this.rec.filter((f) => f.t >= this.pointT - REPLAY.before && f.t <= tEnd);
     if (frames.length < 10) return;
-    this.replay = { frames, t: frames[0].t, end: frames[frames.length - 1].t, speed: 0.4 };
+    this.replay = { frames, t: frames[0].t, end: frames[frames.length - 1].t, slowFrom: this.pointT - REPLAY.slowLast };
     this.state = 'replay';
     this._say('리플레이 — 누르면 건너뛰기');
     this.onEvent({ type: 'replay', on: true });
